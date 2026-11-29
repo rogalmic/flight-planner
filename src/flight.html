@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="description" content="Standalone single-file VFR Flight Planner with great-circle routing, WMM2025 auto-declination, wind triangle, GPX/KML/GeoJSON import/export, live METAR map, and offline tile caching.">
+  <title>✈ VFR Flight Planner</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Cpath fill='%2338bdf8' d='M27.6 4.4a1.5 1.5 0 0 0-1.6-.3L4.7 12.6a1.2 1.2 0 0 0 .1 2.3l8.4 2.7 2.7 8.4a1.2 1.2 0 0 0 2.3.1L26.7 6a1.5 1.5 0 0 0-.3-1.6Z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+
+<body>
+  <main id="map" class="map-canvas" aria-label="Interactive VFR flight planning map"></main>
+
+  <!-- Drag & Drop Route File Overlay -->
+  <div id="drop_overlay" class="drop-overlay" hidden aria-hidden="true">
+    <div class="drop-overlay-box">
+      <strong>Drop Flight Plan File</strong>
+      <span>Supports .gpx, .kml, and .geojson</span>
+    </div>
+  </div>
+
+  <div class="hud-shell">
+    <!-- Top Avionics Command Bar -->
+    <header class="top-bar" aria-label="Flight planning controls">
+      <div class="top-bar-primary">
+        <button type="button" id="brand_summary" class="brand-pill" aria-expanded="false" title="Toggle Navigation Log">
+          <span class="brand-icon" aria-hidden="true">✈</span>
+          <span class="brand-title">VFR</span>
+          <span id="route_badge" class="route-badge">Tap map to plan</span>
+          <span id="log_chevron" class="log-chevron" hidden aria-hidden="true">▾</span>
+        </button>
+
+        <div class="mobile-quick-bar">
+          <button type="button" id="mobile_params_btn" class="hud-btn hud-btn-tonal" aria-expanded="false" aria-controls="controls_drawer">
+            <span aria-hidden="true">⚙</span>
+            <span>Options</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Controls Drawer (inline toolbar on wide screens, collapsible drawer on mobile) -->
+      <div id="controls_drawer" class="controls-drawer">
+        <div class="controls-group" role="group" aria-label="Flight parameters">
+          <div class="field-chip">
+            <label for="aircraft_speed" title="True Air Speed">TAS</label>
+            <select id="aircraft_speed" title="True Air Speed (knots & km/h)"></select>
+          </div>
+
+          <div class="field-chip field-chip-pair">
+            <label for="wind_direction" title="Meteorological wind direction (FROM) and speed">Wind</label>
+            <select id="wind_direction" title="Wind direction (degrees FROM)"></select>
+            <span class="chip-sep" aria-hidden="true">/</span>
+            <select id="wind_speed" aria-label="Wind speed" title="Wind speed (knots & km/h)"></select>
+            <button type="button" id="aloft_wind_btn" class="chip-action-btn" title="Check forecast winds aloft (Open-Meteo)" aria-label="Forecast winds aloft">☁</button>
+          </div>
+
+          <div class="field-chip">
+            <label for="magnetic_declination" title="Magnetic declination / variation (offline WMM2025 auto or manual)">Decl</label>
+            <select id="magnetic_declination" title="Magnetic declination (Auto WMM2025 or manual +East / -West)"></select>
+          </div>
+
+          <div class="field-chip">
+            <label for="log_units" title="Calculation results units">Units</label>
+            <select id="log_units" title="Calculation results units">
+              <option value="metric">km · km/h</option>
+              <option value="nautical">nm · kts</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="controls-group" role="group" aria-label="Map layers and saved plans">
+          <div class="field-chip field-chip-map">
+            <label for="tile_source" title="Background map source">Map</label>
+            <select id="tile_source" title="Background map tile source"></select>
+          </div>
+
+          <button type="button" id="aero_toggle" class="hud-btn hud-btn-toggle" aria-pressed="false" title="Overlay live European VFR airspace (OpenFlightMaps z7–12) on top of current map">
+            + Aero
+          </button>
+
+          <button type="button" id="metar_map_toggle" class="hud-btn hud-btn-toggle" aria-pressed="false" title="Show live METAR weather stations on map (hover or tap station for raw METAR)">
+            ⛅ METARs
+          </button>
+
+          <button type="button" id="night_toggle" class="hud-btn hud-btn-toggle hud-btn-icon" aria-pressed="false" title="Cockpit Night Mode: dim bright map tiles" aria-label="Dim map tiles for night use">
+            🌙
+          </button>
+
+          <div class="field-chip field-chip-plan">
+            <label for="history" title="Saved named flight plans">Plan</label>
+            <select id="history" title="Saved flight plans"></select>
+            <button type="button" id="rename_plan_btn" class="chip-action-btn" disabled title="Rename or delete selected flight plan" aria-label="Manage plan name">✎</button>
+          </div>
+        </div>
+
+        <div class="controls-group controls-actions" role="group" aria-label="Weather, import/export, offline, and tools">
+          <button type="button" id="path_weather" class="hud-btn" disabled title="Open current METAR observations along route (AviationWeather.gov)">
+            METAR
+          </button>
+          <button type="button" id="path_forecast" class="hud-btn" disabled title="Open current TAF forecasts along route (AviationWeather.gov)">
+            TAF
+          </button>
+          <button type="button" id="io_btn" class="hud-btn" title="Import or export route (CSV, GPX, KML, GeoJSON)">
+            Import / Export
+          </button>
+          <button type="button" id="share_btn" class="hud-btn" disabled title="Share or copy permalink URL for current route">
+            Share
+          </button>
+          <button type="button" id="offline_btn" class="hud-btn" title="Cache route map tiles for offline use or load a local tile folder">
+            Offline
+          </button>
+          <button type="button" id="track_adsb" class="hud-btn" title="Open ADS-B Exchange tracker by ICAO hex">
+            ADS-B
+          </button>
+          <a href="./links.html" class="hud-btn hud-link-btn" title="Open Aviation Quick Links launchpad">
+            Links
+          </a>
+          <button type="button" id="help" class="hud-btn hud-btn-icon" title="Quick instructions, legal notices & documentation" aria-label="Help">
+            ?
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Secondary Top Chips Row (keeps bottom scale bar 100% unobstructed) -->
+    <div class="top-sub-row">
+      <div id="draw_toolbar" class="draw-sketch-pill" hidden role="toolbar" aria-label="Active route drawing controls">
+        <button type="button" id="undo_point_btn" class="pill-btn" hidden title="Remove last waypoint">
+          ↶ Undo
+        </button>
+        <button type="button" id="finish_draw_btn" class="pill-btn pill-btn-success" hidden title="Finish plotting route">
+          ✓ Finish
+        </button>
+        <button type="button" id="cancel_draw_btn" class="pill-btn" title="Cancel current drawing">
+          ✕ Cancel
+        </button>
+      </div>
+
+      <div id="chart_zoom_hint" class="zoom-hint-pill" hidden>
+        <span id="chart_zoom_hint_text">VFR airspace at zoom ≥ 7</span>
+        <button type="button" id="chart_zoom_btn" class="zoom-hint-action">Zoom in</button>
+      </div>
+
+      <div id="metar_legend" class="metar-legend-pill" hidden role="region" aria-label="METAR flight category legend">
+        <span class="legend-item"><i class="dot dot-vfr"></i>VFR</span>
+        <span class="legend-item"><i class="dot dot-mvfr"></i>MVFR</span>
+        <span class="legend-item"><i class="dot dot-ifr"></i>IFR</span>
+        <span class="legend-item"><i class="dot dot-lifr"></i>LIFR</span>
+        <button type="button" id="metar_refresh_btn" class="legend-refresh" title="Refresh live METAR data (auto-updates every 10 min)" aria-label="Refresh METARs">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Right-Edge Compact Button Stack: [Zoom In, Zoom Out, Live GPS Track] + Gap + [Show Full Route, Reverse, Clear] -->
+    <div class="map-fab-stack" role="toolbar" aria-label="Map and route quick actions">
+      <button type="button" id="zoom_in_btn" class="fab-btn" title="Zoom in" aria-label="Zoom in">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+      </button>
+      <button type="button" id="zoom_out_btn" class="fab-btn" title="Zoom out" aria-label="Zoom out">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
+      </button>
+      <button type="button" id="locate_btn" class="fab-btn" aria-pressed="false" title="Toggle live GPS position tracking" aria-label="Toggle live GPS position tracking">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></svg>
+      </button>
+
+      <div class="fab-gap" aria-hidden="true"></div>
+
+      <button type="button" id="fit_route_btn" class="fab-btn" disabled title="Show full route on screen" aria-label="Show full route">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+      </button>
+      <button type="button" id="reverse_route_btn" class="fab-btn" disabled title="Reverse route direction" aria-label="Reverse route">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16m0 0l-4-4m4 4l-4 4M20 16H4m0 0l4-4m-4 4l4 4" /></svg>
+      </button>
+      <button type="button" id="clear_route_btn" class="fab-btn fab-btn-danger" disabled title="Clear route" aria-label="Clear route">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v6M14 11v6" /></svg>
+      </button>
+    </div>
+
+    <!-- Navigation Log Panel (Docked Side Card on Desktop/Wide, Bottom Sheet on Mobile) -->
+    <section id="navlog_panel" class="navlog-panel" hidden aria-label="Navigation Log">
+      <div class="navlog-header">
+        <div class="navlog-title-wrap">
+          <h2 id="navlog_title" class="navlog-title">Navigation Log</h2>
+          <output id="navlog_summary" class="navlog-summary">0 km · 0 min</output>
+        </div>
+        <div class="navlog-header-actions">
+          <button type="button" id="copy_csv_btn" class="mini-btn" title="Copy CSV to clipboard">Copy CSV</button>
+          <button type="button" id="save_csv_panel_btn" class="mini-btn mini-btn-accent" title="Download CSV">CSV</button>
+          <button type="button" id="save_gpx_panel_btn" class="mini-btn mini-btn-accent" title="Download GPX route for EFB / GPS">GPX</button>
+          <button type="button" id="expand_sheet_btn" class="mini-btn mobile-only-btn" title="Expand or compact bottom sheet">↕</button>
+          <button type="button" id="close_log_btn" class="mini-btn" title="Hide Navigation Log" aria-label="Close Navigation Log">✕</button>
+        </div>
+      </div>
+
+      <div id="wind_warning" class="wind-warning" hidden role="status">
+        ⚠ Wind speed exceeds or equals aircraft TAS on one or more legs!
+      </div>
+
+      <div class="navlog-table-scroll">
+        <table class="navlog-table">
+          <thead>
+            <tr>
+              <th scope="col">#</th>
+              <th scope="col">Leg (Lat, Lon)</th>
+              <th scope="col" class="num" id="th_dist">Dist (km)</th>
+              <th scope="col" class="num" title="Great-circle initial true track">Trk</th>
+              <th scope="col" class="num" title="Wind-corrected True Heading">Hdg (T)</th>
+              <th scope="col" class="num" title="Wind & declination corrected Magnetic Heading">Mag (M)</th>
+              <th scope="col" class="num" id="th_speed">GS (km/h)</th>
+              <th scope="col" class="num">Time</th>
+            </tr>
+          </thead>
+          <tbody id="navlog_tbody"></tbody>
+          <tfoot id="navlog_tfoot"></tfoot>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- Import / Export Route Dialog -->
+  <dialog id="io_dialog" class="modal-dialog" aria-labelledby="io_dialog_title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="io_dialog_title">Import &amp; Export Flight Plan</h2>
+        <button type="button" class="mini-btn" data-close-dialog aria-label="Close">✕</button>
+      </div>
+      <div class="modal-section">
+        <h3>Export Active Route</h3>
+        <p class="modal-desc">Download your route for spreadsheets, SkyDemon, ForeFlight, Garmin Pilot, Little Navmap, or Google Earth.</p>
+        <div class="export-btn-grid">
+          <button type="button" id="export_csv_btn" class="hud-btn">CSV Table (.csv)</button>
+          <button type="button" id="export_gpx_btn" class="hud-btn hud-btn-primary">GPX Route (.gpx)</button>
+          <button type="button" id="export_kml_btn" class="hud-btn">Google Earth (.kml)</button>
+          <button type="button" id="export_geojson_btn" class="hud-btn">GeoJSON (.geojson)</button>
+        </div>
+      </div>
+      <div class="modal-section">
+        <h3>Import Route File</h3>
+        <p class="modal-desc">Select a <code>.gpx</code>, <code>.kml</code>, or <code>.geojson</code> file—or drag &amp; drop any route file directly onto the map.</p>
+        <input id="import_file_input" type="file" accept=".gpx,.kml,.geojson,.json,application/gpx+xml,application/vnd.google-earth.kml+xml,application/geo+json,application/json" hidden>
+        <div class="modal-actions" style="justify-content: flex-start;">
+          <button type="button" id="trigger_import_btn" class="hud-btn hud-btn-tonal">Choose Route File…</button>
+          <span id="import_status" class="status-note"></span>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Rename / Manage Saved Plan Dialog -->
+  <dialog id="plan_dialog" class="modal-dialog" aria-labelledby="plan_dialog_title">
+    <form id="plan_form" method="dialog" class="modal-card">
+      <div class="modal-header">
+        <h2 id="plan_dialog_title">Saved Flight Plan</h2>
+        <button type="button" class="mini-btn" data-close-dialog aria-label="Close">✕</button>
+      </div>
+      <label class="modal-field" for="plan_name_input">
+        <span>Flight Plan Name</span>
+        <input id="plan_name_input" type="text" maxlength="48" placeholder="EPLS → EPPO" required>
+      </label>
+      <div class="modal-actions">
+        <button type="button" id="delete_plan_btn" class="hud-btn fab-btn-danger" style="margin-right: auto;">Delete Plan</button>
+        <button type="button" class="hud-btn" data-close-dialog>Cancel</button>
+        <button type="submit" class="hud-btn hud-btn-primary">Save Name</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Forecast Winds Aloft Helper Dialog (Open-Meteo) -->
+  <dialog id="wind_dialog" class="modal-dialog" aria-labelledby="wind_dialog_title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="wind_dialog_title">☁ Forecast Winds Aloft</h2>
+        <button type="button" class="mini-btn" data-close-dialog aria-label="Close">✕</button>
+      </div>
+      <p id="wind_dialog_desc" class="modal-desc">Querying Open-Meteo pressure-level winds…</p>
+      <div id="wind_levels_list" class="wind-levels-list"></div>
+      <div class="modal-actions">
+        <span class="status-note" style="margin-right: auto;">Source: Open-Meteo.com (CC-BY 4.0)</span>
+        <button type="button" class="hud-btn" data-close-dialog>Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Offline Map Cache & Local Folder Dialog -->
+  <dialog id="offline_dialog" class="modal-dialog" aria-labelledby="offline_dialog_title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="offline_dialog_title">Offline Map Tiles</h2>
+        <button type="button" class="mini-btn" data-close-dialog aria-label="Close">✕</button>
+      </div>
+      <div class="modal-section">
+        <h3>1. Browser Route Tile Cache (Mobile &amp; Web)</h3>
+        <p class="modal-desc">Cache map tiles along your active route corridor (zoom 5–10, up to 200 tiles) in browser IndexedDB so they work offline in flight.</p>
+        <div class="modal-actions" style="justify-content: flex-start;">
+          <button type="button" id="cache_corridor_btn" class="hud-btn hud-btn-primary">Cache Active Route Tiles</button>
+          <button type="button" id="clear_tile_cache_btn" class="hud-btn">Clear Cache</button>
+        </div>
+        <p id="offline_cache_status" class="status-note">Cached tiles in browser: 0</p>
+      </div>
+      <div class="modal-section">
+        <h3>2. Load Local <code>{z}/{x}/{y}</code> Tile Folder</h3>
+        <p class="modal-desc">Select an unzipped slippy-tile folder (e.g. from OpenFlightMaps) directly from your device storage—works even without <code>file:///</code>.</p>
+        <input id="local_folder_input" type="file" webkitdirectory multiple hidden>
+        <div class="modal-actions" style="justify-content: flex-start;">
+          <button type="button" id="pick_folder_btn" class="hud-btn hud-btn-tonal">Select Local Tile Folder…</button>
+          <span id="folder_status" class="status-note"></span>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ADS-B ICAO Hex Dialog -->
+  <dialog id="adsb_dialog" class="modal-dialog" aria-labelledby="adsb_dialog_title">
+    <form id="adsb_form" method="dialog" class="modal-card">
+      <div class="modal-header">
+        <h2 id="adsb_dialog_title">ADS-B Aircraft Tracker</h2>
+        <button type="button" class="mini-btn" data-close-dialog aria-label="Close">✕</button>
+      </div>
+      <p class="modal-desc">Enter the 6-character hexadecimal ICAO transponder code to open ADS-B Exchange.</p>
+      <label class="modal-field" for="icao_input">
+        <span>ICAO Hex Code</span>
+        <input id="icao_input" name="icao" type="text" maxlength="6" pattern="[0-9A-Fa-f]{6}" placeholder="4891A2" autocomplete="off" spellcheck="false" required>
+      </label>
+      <div class="modal-actions">
+        <button type="button" class="hud-btn" data-close-dialog>Cancel</button>
+        <button type="submit" class="hud-btn hud-btn-primary">Open Live Track ↗</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Help & Legal Disclaimer Dialog -->
+  <dialog id="help_dialog" class="modal-dialog" aria-labelledby="help_dialog_title">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h2 id="help_dialog_title">✈ VFR Flight Planner — Quick Guide</h2>
+        <button type="button" class="mini-btn" data-close-dialog aria-label="Close">✕</button>
+      </div>
+      <div class="help-grid">
+        <div>
+          <h3>Plotting, Sharing &amp; Formats</h3>
+          <ul>
+            <li><strong>Plot Route:</strong> Tap or click anywhere on the map to add waypoints. Tap <strong>✓ Finish</strong> (or double-click) to finalize.</li>
+            <li><strong>Import / Export:</strong> Export to <strong>CSV, GPX, KML, or GeoJSON</strong>, or drag &amp; drop any <code>.gpx/.kml/.geojson</code> file straight onto the map.</li>
+            <li><strong>Share Permalink:</strong> Click <strong>Share</strong> to send or copy a self-contained route URL.</li>
+            <li><strong>Named Plans:</strong> Click <strong>✎</strong> next to <strong>Plan</strong> to name or delete saved routes.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Weather, Declination &amp; Offline</h3>
+          <ul>
+            <li><strong>Auto Declination (WMM2025):</strong> <code>Decl → Auto</code> computes offline magnetic variation automatically for your route midpoint.</li>
+            <li><strong>Aloft Winds &amp; Live METARs:</strong> Tap <strong>☁</strong> in Wind for forecast winds aloft, or toggle <strong>⛅ METARs</strong> for live station dots.</li>
+            <li><strong>Cockpit Night Mode:</strong> Toggle <strong>🌙</strong> to dim bright daytime map tiles.</li>
+            <li><strong>Offline Maps:</strong> Use <strong>Offline</strong> to cache route tiles in browser IndexedDB or open a local <code>{z}/{x}/{y}</code> folder.</li>
+          </ul>
+        </div>
+      </div>
+      <p class="legal-disclaimer">
+        <strong>Aviation Safety Notice:</strong> Provided <em>"AS IS"</em> for VFR pre-flight situational awareness and educational cross-check only. Not certified for primary navigation—always consult official state AIPs, NOTAMs, and authorized meteorological briefings.
+      </p>
+      <div class="modal-actions">
+        <a href="https://github.com/rogalmic/flight-planner#readme" target="_blank" rel="noopener" class="hud-btn hud-link-btn">GitHub Documentation ↗</a>
+        <button type="button" class="hud-btn hud-btn-primary" data-close-dialog>Got it</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="./main.js"></script>
+</body>
+
+</html>

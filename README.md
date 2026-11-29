@@ -2,78 +2,71 @@
 
 ![Flight planner](./img/flight_planner.png "Flight planner")
 
-Click below to try:
+Click below to try online:
 
-[------------------>    **TRY ONLINE**    <------------------](https://rogalmic.github.io/flight-planner/flight.html?remote_tile_url=https%3A%2F%2F%7Ba-c%7D.tile.openstreetmap.org%2F%7Bz%7D%2F%7Bx%7D%2F%7By%7D.png&remote_tile_url=https%3A%2F%2Fsnapshots.openflightmaps.org%2Flive%2F2003%2Ftiles%2Fworld%2Fepsg3857%2Faero%2F512%2Flatest%2F%7Bz%7D%2F%7Bx%7D%2F%7By%7D.png&remote_tile_url=https%3A%2F%2Fserver.arcgisonline.com%2FArcGIS%2Frest%2Fservices%2FWorld_Imagery%2FMapServer%2Ftile%2F%7Bz%7D%2F%7By%7D%2F%7Bx%7D&local_tile_url=)
+[------------------>    **TRY ONLINE**    <------------------](https://rogalmic.github.io/flight-planner/flight.html?z=8&lon=16.5238&lat=51.8320)
 
-## Features
+## Highlights
 
-* Flight planning with wind and magnetic declination correction with great circle path for longer routes
-* Output in `km/h`, `km` or `nm`, `kts`, input via selection of value (both unit systems shown)\
-![Input units](./img/units.png "Input units")
-* Background map png tiles in `EPSG:3857` format, like from https://www.openflightmaps.org/ (possibility to download ~1GB zip with tiles for given region, then paste `slippyTiles_original.zip\original\merged\256\latest` contents to local `./tiles` folder)
-  * Default remote tiles from `https://{a-c}.tile.openstreetmap.org/{z}/{x}/{y}.png`, possibility to change via `?remote_tile_url={url1}&remote_tile_url={url2}&...` \
-![OSM remote tiles](./img/osm_tiles.png "OSM tiles")
-  * Default local tiles from `./tiles/{z}/{x}/{y}.png`, possibility to change via `?local_tile_url=...` \
-![Custom local tiles](./img/custom_tiles.png "Custom local tiles")
-  * Possibility to switch between background maps during planning route
-  * Remote maps work out-of-the-box, while local maps require setup
-* Open `METAR` and `TAF` for given route in separate page ([https://aviationweather.gov/adds/]), follows great circle path
-* Open `ADSB` history based on `ICAO` transponder code (adsbexchange service)
-* Remember last path
-* Export plan to [CSV file](https://en.wikipedia.org/wiki/Comma-separated_values) for further adjustments in external tools
+* **True Single-File HTML Deliverable:** Both `flight.html` and `links.html` compile into **100% standalone single HTML files** in the repository root (all CSS, SVG icons, navigation & geomagnetic math, and tree-shaken OpenLayers inlined — zero external runtime files required). Works directly on **GitHub Pages**, **local `file:///`**, or copied onto any phone/tablet/USB stick.
+* **Responsive Across All Screens:** Ergonomic interface across mobile phones (`320px+` touch drawers & bottom sheet), cockpit tablets, and `4K`/ultrawide monitors, with an always-visible bottom distance scale and a dedicated `Ctrl+P` kneeboard print layout.
+* **Great-Circle, Wind Triangle & WMM2025 Navigation:**
+  * Spherical great-circle route geometry & initial true track bearing (with `±180°` antimeridian wrapping)
+  * **Offline Auto Magnetic Declination (`WMM2025`):** Automatically computes magnetic variation for your route midpoint completely offline (`Decl → Auto`), with full manual override (`-30° W` to `+30° E`)
+  * Wind correction angle (`WCA`), True Heading (`000°–359°`), Magnetic Heading, Ground Speed, and leg/total ETE
+  * Dual-unit speed inputs (`kts` & `km/h` shown side-by-side) and switchable output units (`km · km/h` or `nm · kts`)
+* **Multi-Format Import, Export, Permalinks & Named Plans:**
+  * **Export** routes to **CSV (`.csv`)**, **GPX (`.gpx`)**, **Google Earth KML (`.kml`)**, and **GeoJSON (`.geojson`)** for SkyDemon, ForeFlight, Garmin Pilot, Little Navmap, and spreadsheets
+  * **Import** `.gpx`, `.kml`, or `.geojson` routes via file picker or **drag-and-drop directly onto the map**
+  * **Share Permalinks:** Route waypoints and flight settings sync into the URL (`?route=...`) for bookmarking or 1-tap sharing via `Share`
+  * **Named Flight Plans:** Save, rename (`✎`), switch, and delete multiple named routes in local storage
+* **Live Weather & Situational Awareness:**
+  * **Live METAR Map Overlay (`⛅ METARs`):** Plots color-coded Flight Category dots (**VFR**, **MVFR**, **IFR**, **LIFR**) from Iowa State University's Public Domain IEM feed, auto-updating every **10 minutes**. Hover or tap any station to inspect the raw METAR and apply its wind in 1 click
+  * **Forecast Winds Aloft (`☁` in Wind):** Optional 1-click query (Open-Meteo, CORS-enabled, no API key) showing winds at Surface, `~2,500 ft (925 hPa)`, `~5,000 ft (850 hPa)`, and `~10,000 ft (700 hPa)`
+  * **NOAA Route Briefings (`METAR` / `TAF`):** Opens official AviationWeather.gov text reports along a 45 NM route corridor
+  * **Continuous Live GPS Tracking & Cockpit Night Mode:** Auto-updating `watchPosition` GPS beacon + accuracy circle + Screen Wake Lock, plus a **`🌙`** low-glare map tile dimmer
+* **Verified Open Map Sources & Offline Support (No API Keys Required):**
+  * **OpenStreetMap**, **OpenFlightMaps VFR — Europe (Live AIRAC, `z=7–12`)**, **`+ Aero` Airspace Overlay**, **OpenTopoMap**, **Esri World Imagery**, **Esri World Topographic**, **CyclOSM**, **CARTO Voyager**, **CARTO Dark Matter**, and **FAA VFR Sectional (US, `z=8–12`)**
+  * **3 Offline Map Modes:** Browser **IndexedDB** route-corridor tile caching (`Offline → Cache Active Route Tiles`), **Local `{z}/{x}/{y}` Folder Picker** from device storage, and classic `./tiles/{z}/{x}/{y}.png` alongside `flight.html`
 
 ## Reference
 
-### URL search parameters
+### URL Search Parameters
 
-* `remote_tile_url` - remote tile source url(s) with z,x,y coordinates embedded, like `https://site.org/{z}/{x}/{y}.png`, defaults to `https://{a-c}.tile.openstreetmap.org/{z}/{x}/{y}.png`
-* `local_tile_url` - local tile source url(s) with z,x,y coordinates embedded, like `https://site.org/{z}/{x}/{y}.png`, default for local execution - `file:///` site scheme, defaults to `./tiles/{z}/{x}/{y}.png`
-* `log_units` - the result `CSV` output units, `metric` (km/h, km) or `nautical` (kt, nm)
-* `z` - the initial `EPSG:3857` zoom level, defaults to `5`
-* `lon` - initial map's center longitude, defaults to `16.5238`
-* `lat` - initial map's center latitude, defaults to `51.8320`
+* `route` — semicolon-separated `lat,lon` waypoints, e.g. `?route=51.8320,16.5238;52.4211,16.8264`
+* `tas` — True Air Speed in knots (e.g. `100`)
+* `wdir` / `wspd` — meteorological wind direction (`0–350` degrees FROM) and speed in knots
+* `decl` — magnetic declination (`auto` for WMM2025, or `-30` to `30`)
+* `log_units` — Navigation Log & CSV output units: `metric` (`km`, `km/h`) or `nautical` (`nm`, `kts`)
+* `remote_tile_url` — custom remote XYZ tile URL(s) (`https://site.org/{z}/{x}/{y}.png`); repeatable
+* `local_tile_url` — local tile source URL(s), automatically preferred when opening `flight.html` via `file:///` (defaults to `./tiles/{z}/{x}/{y}.png`)
+* `z`, `lon`, `lat` — initial `EPSG:3857` zoom level (`5`), center longitude (`16.5238`), and center latitude (`51.8320`)
 
-### Local vs remote tiles concept
+## Sample Direct Links
 
-The assumption is that local tiles, by default located in `./tiles` next to the html file, can be used as alternative background map layer. User can download the offline version from https://github.com/rogalmic/flight-planner/releases , which contains some tiles up to zoom level 6, then add more zoom levels for specific location from any source. This way planning can be done in offline scenario. User can also set 2 different urls for local/remote tiles, then switch then during planning (topography vs airspace).
+* [OpenStreetMap (Metric, Europe)](https://rogalmic.github.io/flight-planner/flight.html?log_units=metric&z=7&lon=16.5238&lat=51.8320)
+* [Sample Shared Route: EPLS Leszno → EPPO Poznań (OpenFlightMaps VFR)](https://rogalmic.github.io/flight-planner/flight.html?z=9&lon=16.68&lat=52.12&route=51.8320,16.5238;52.4211,16.8264&tas=95&decl=auto&remote_tile_url=https%3A%2F%2Fnwy-tiles-api.prod.newaydata.com%2Ftiles%2F%7Bz%7D%2F%7Bx%7D%2F%7By%7D.jpg%3Fpath%3Dlatest%2Fbase%2Flatest)
+* [OpenTopoMap — Terrain & Contours](https://rogalmic.github.io/flight-planner/flight.html?z=8&lon=16.5238&lat=51.8320&remote_tile_url=https%3A%2F%2Ftile.opentopomap.org%2F%7Bz%7D%2F%7Bx%7D%2F%7By%7D.png)
+* [Esri World Imagery — Satellite](https://rogalmic.github.io/flight-planner/flight.html?z=12&lon=16.5238&lat=51.8320&remote_tile_url=https%3A%2F%2Fserver.arcgisonline.com%2FArcGIS%2Frest%2Fservices%2FWorld_Imagery%2FMapServer%2Ftile%2F%7Bz%7D%2F%7By%7D%2F%7Bx%7D)
+* [CyclOSM — High-Contrast Landmarks](https://rogalmic.github.io/flight-planner/flight.html?z=9&lon=16.5238&lat=51.8320&remote_tile_url=https%3A%2F%2F%7Ba-c%7D.tile-cyclosm.openstreetmap.fr%2Fcyclosm%2F%7Bz%7D%2F%7Bx%7D%2F%7By%7D.png)
+* [FAA VFR Sectional — USA (Nautical Units)](https://rogalmic.github.io/flight-planner/flight.html?log_units=nautical&z=9&lon=-97.479&lat=39.408&remote_tile_url=https%3A%2F%2Ftiles.arcgis.com%2Ftiles%2FssFJjBXIUyZDrSYZ%2Farcgis%2Frest%2Fservices%2FVFR_Sectional%2FMapServer%2Ftile%2F%7Bz%7D%2F%7By%7D%2F%7Bx%7D)
+* [Aviation Quick Links Launchpad (`links.html`)](https://rogalmic.github.io/flight-planner/links.html)
 
-### Weather info
+## Development & Building
 
-Since this project goal is to be simple calculation helper, the wind is set manually. However once route is set, there is a way to query METARs and TAFs for given route. User needs to manually read the weather info and input wind direction and speed.
+Modular source files live in `./src/` (`flight.html`, `links.html`, `main.js`, `geodesy.js`, `wmm.js`, `formats.js`, `maps.js`, `metar.js`, `offline-tiles.js`, `styles.css`) and compile into standalone single-file `flight.html` and `links.html` in the repository root via **Vite + `vite-plugin-singlefile`**.
 
-## Samples
+```shell
+npm install
+npm run dev     # Start local dev server with HMR
+npm run build   # Build standalone single-file flight.html & links.html in repo root
+npm test        # Run verification suite
+```
 
-* [OSM MAP VERSION](https://rogalmic.github.io/flight-planner/flight.html?log_units=metric)
-* [OSM MAP VERSION (results in nm and kts, US centered)](https://rogalmic.github.io/flight-planner/flight.html?log_units=nautical&z=5&lon=-97.479&lat=39.408)
-* [WIKIMEDIA MAP VERSION](https://rogalmic.github.io/flight-planner/flight.html?remote_tile_url=https%3A%2F%2Fmaps.wikimedia.org%2Fosm-intl%2F%7Bz%7D%2F%7Bx%7D%2F%7By%7D.png)
-* [OPENFLIGHTMAPS MAP VERSION](https://rogalmic.github.io/flight-planner/flight.html?remote_tile_url=https%3A%2F%2Fsnapshots.openflightmaps.org%2Flive%2F2003%2Ftiles%2Fworld%2Fepsg3857%2Faero%2F512%2Flatest%2F%7Bz%7D%2F%7Bx%7D%2F%7By%7D.png)
-* [ARCGISONLINE MAP VERSION](https://rogalmic.github.io/flight-planner/flight.html?remote_tile_url=https%3A%2F%2Fserver.arcgisonline.com%2FArcGIS%2Frest%2Fservices%2FWorld_Imagery%2FMapServer%2Ftile%2F%7Bz%7D%2F%7By%7D%2F%7Bx%7D)
-* [OPENTOPOMAP MAP VERSION](https://rogalmic.github.io/flight-planner/flight.html?remote_tile_url=https%3A%2F%2Ftile.opentopomap.org%2F%7Bz%7D%2F%7Bx%7D%2F%7By%7D.png)
+Because `npm run build` outputs standalone `flight.html` and `links.html` directly to the repository root, pushing to `master` serves the app straight from **GitHub Pages** without any custom hosting configuration.
 
-## Objectives
+## Disclaimer & Third-Party Licenses
 
-* as simple as possible with interaction options at every step, nothing purely automatic
-* based on OSM, but with possibility to change to different source
-* remember offline data in `tiles` folder, see https://github.com/hdjarv/osm-tile-downloader, offline deliverable built in `travis`
-
-## Requirements
-
-* recent browser with support for `HTML5` and `ECMAScript 2015`
-
-## Dev Requirements
-
-* Really easy, just try :)
-* `Visual Studio Code`
-* `Git`
-
- 1. Get repo
-
-    ```shell
-    git clone "https://github.com/rogalmic/flight-planner.git"
-    code "./flight-planner/"
-    ```
-
- 1. Select debug option (chrome or firefox)
- 1. Run debug session
- 1. Optionally load tiles in proper folder structure to `./tiles/{z}/{x}/{y}.png` (`EPSG:3857` format)
+* **Aviation Safety Disclaimer:** This software and all displayed map/weather layers are provided **"AS IS"**, without warranty of any kind, strictly for pre-flight situational awareness and educational cross-checking. It is **not** certified for primary aviation navigation—pilots must always verify official state Aeronautical Information Publications (AIP), current NOTAMs, and authorized meteorological briefings.
+* **Bundled Software:** Bundles [OpenLayers (`ol`)](https://openlayers.org/) under the permissive **BSD-2-Clause License** and NOAA/NCEI **WMM2025** Public Domain geomagnetic coefficients.
+* **External Map & Weather Data:** No third-party map tiles or proprietary datasets are stored in this repository. Client-side map and weather layers fetch directly from public open-data providers with on-map attribution: OpenStreetMap contributors (ODbL), OpenFlightMaps Association (OFMA General Users' License), OpenTopoMap (CC-BY-SA), FAA AeroNav (US Public Domain), NOAA Aviation Weather Center (US Public Domain), Iowa Environmental Mesonet / Iowa State University (Public Domain), Open-Meteo (CC-BY 4.0), CARTO (non-commercial basemap terms), and Esri. Avoid automated high-zoom bulk scraping of community OSM tile servers.

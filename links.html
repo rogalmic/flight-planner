@@ -1,21 +1,344 @@
-<html>
-    <head>
-        <style>
-            a {display: block; font-family: Impact; font-size: 40px; padding: 10px; margin: 5px; background: lightgray; text-decoration: none; color: black;}
-            a:hover { background: gray; }
-        </style>
-    </head>
-    <body>
-        <a href="https://globe.adsbexchange.com/">ADSB Exchange</a>
-        <a href="http://d.liveatc.net/epls2">EPLS CTAF/Radio</a>
-        <a href="http://d.liveatc.net/eppo2">EPPO Twr/App/FIS</a>
-        <a href="sms:+48577215344;?&body=On%20m%2060">EPLS lights 60 min</a>
-        <a href="sms:+48577215344;?&body=On%20m%2010">EPLS lights 10 min</a>
-        <a href="https://lotniskoleszno.pl/meteo/">EPLS METEO</a>
-        <a href="https://rogalmic.github.io/flight-planner/flight.html?remote_tile_url=https%3A%2F%2F%7Ba-c%7D.tile.openstreetmap.org%2F%7Bz%7D%2F%7Bx%7D%2F%7By%7D.png&remote_tile_url=https%3A%2F%2Fsnapshots.openflightmaps.org%2Flive%2F2003%2Ftiles%2Fworld%2Fepsg3857%2Faero%2F512%2Flatest%2F%7Bz%7D%2F%7Bx%7D%2F%7By%7D.png&remote_tile_url=https%3A%2F%2Fserver.arcgisonline.com%2FArcGIS%2Frest%2Fservices%2FWorld_Imagery%2FMapServer%2Ftile%2F%7Bz%7D%2F%7By%7D%2F%7Bx%7D&local_tile_url=">VFR flight planner</a>
-        <a href="https://map.adsbexchange.com/sync/feeder.html?5A&SPSAOT">Feeder SPSAOT adsbexchange</a>
-        <a href="#" onclick="var d = new Date(); d.setUTCHours(d.getUTCHours() - 1); this.setAttribute('href', `https://globe.adsbexchange.com/?replay=${d.toISOString().slice(0, 16).replace('T','-')}&lat=51.659&lon=16.766&zoom=9.0`)">Replay adsbexchange -1h</a>
-        <a href="#" onclick="var d = new Date(); d.setUTCHours(d.getUTCHours() - 2); this.setAttribute('href', `https://globe.adsbexchange.com/?replay=${d.toISOString().slice(0, 16).replace('T','-')}&lat=51.659&lon=16.766&zoom=9.0`)">Replay adsbexchange -2h</a>
-        <a href="#" onclick="var d = new Date(); d.setUTCHours(d.getUTCHours() - 4); this.setAttribute('href', `https://globe.adsbexchange.com/?replay=${d.toISOString().slice(0, 16).replace('T','-')}&lat=51.659&lon=16.766&zoom=9.0`)">Replay adsbexchange -4h</a>
-    </body>
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#0f172a">
+  <title>✈ Aviation Quick Links — EPLS / EPPO</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Cpath fill='%2338bdf8' d='M27.6 4.4a1.5 1.5 0 0 0-1.6-.3L4.7 12.6a1.2 1.2 0 0 0 .1 2.3l8.4 2.7 2.7 8.4a1.2 1.2 0 0 0 2.3.1L26.7 6a1.5 1.5 0 0 0-.3-1.6Z'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #152036;
+      --card-hover: #1e2d4a;
+      --border: rgba(148, 163, 184, 0.22);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --cyan: #38bdf8;
+      --amber: #f59e0b;
+      --emerald: #10b981;
+      --magenta: #d946ef;
+      --font-ui: 'Bahnschrift', 'DIN Alternate', 'Segoe UI Variable Text', 'SF Pro Text', system-ui, -apple-system, sans-serif;
+      --font-mono: 'Cascadia Mono', 'JetBrains Mono', 'SF Mono', Consolas, ui-monospace, monospace;
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      min-height: 100dvh;
+      background: radial-gradient(circle at 50% 0%, #172554 0%, var(--bg) 58%);
+      color: var(--text);
+      font-family: var(--font-ui);
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: calc(16px + env(safe-area-inset-top, 0px))
+        calc(14px + env(safe-area-inset-right, 0px))
+        calc(28px + env(safe-area-inset-bottom, 0px))
+        calc(14px + env(safe-area-inset-left, 0px));
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .title-group h1 {
+      margin: 0;
+      font-size: clamp(1.25rem, 4vw, 1.55rem);
+      letter-spacing: 0.03em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .title-group p {
+      margin: 3px 0 0;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .utc-pill {
+      font-family: var(--font-mono);
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--cyan);
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 999px;
+      padding: 6px 13px;
+      white-space: nowrap;
+    }
+
+    section {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 10px;
+    }
+
+    .grid-3 {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    a.card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 62px;
+      padding: 13px 16px;
+      border-radius: 13px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text);
+      text-decoration: none;
+      box-shadow: 0 6px 18px rgba(2, 6, 23, 0.35);
+      transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    a.card:hover {
+      background: var(--card-hover);
+      border-color: rgba(56, 189, 248, 0.5);
+    }
+
+    a.card:active {
+      transform: scale(0.975);
+    }
+
+    .card-main {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .card-title {
+      font-size: 1.05rem;
+      font-weight: 700;
+      line-height: 1.2;
+    }
+
+    .card-sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+      font-family: var(--font-mono);
+    }
+
+    .badge {
+      flex-shrink: 0;
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      font-size: 1.1rem;
+      background: rgba(56, 189, 248, 0.14);
+      color: var(--cyan);
+    }
+
+    .card-primary {
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(217, 70, 239, 0.16));
+      border-color: rgba(56, 189, 248, 0.45);
+    }
+
+    .card-amber .badge {
+      background: rgba(245, 158, 11, 0.18);
+      color: var(--amber);
+    }
+
+    .card-emerald .badge {
+      background: rgba(16, 185, 129, 0.18);
+      color: var(--emerald);
+    }
+
+    .card-replay {
+      justify-content: center;
+      text-align: center;
+      padding: 12px 10px;
+    }
+
+    .card-replay .card-main {
+      align-items: center;
+    }
+
+    @media (max-width: 480px) {
+      .grid-3 {
+        grid-template-columns: 1fr;
+      }
+
+      a.card {
+        min-height: 64px;
+      }
+
+      .card-replay {
+        justify-content: space-between;
+        text-align: left;
+        padding: 13px 16px;
+      }
+
+      .card-replay .card-main {
+        align-items: flex-start;
+      }
+    }
+  </style>
+  <script type="module">const i=document.getElementById("utc_clock"),u=/iPad|iPhone|iPod/.test(navigator.userAgent);document.querySelectorAll("[data-sms-phone]").forEach(o=>{const t=o.getAttribute("data-sms-phone"),s=encodeURIComponent(o.getAttribute("data-sms-body")||""),n=u?"&":"?";o.href=`sms:${t}${n}body=${s}`});function l(o){const t=new Date(Date.now()-o*3600*1e3);return{url:`https://globe.adsbexchange.com/?replay=${t.toISOString().slice(0,16).replace("T","-")}&lat=51.659&lon=16.766&zoom=9.0`,label:`${t.toISOString().slice(11,16)}Z`}}function a(){const o=new Date;i.textContent=`${o.toISOString().slice(11,19)} UTC`,document.querySelectorAll("[data-replay-hours]").forEach(t=>{const s=Number(t.getAttribute("data-replay-hours")),{url:n,label:e}=l(s);t.href=n;const r=t.querySelector("[data-replay-label]");r&&(r.textContent=`${e} (−${s}h)`)})}document.querySelectorAll("[data-replay-hours]").forEach(o=>{o.addEventListener("click",()=>{const t=Number(o.getAttribute("data-replay-hours"));o.href=l(t).url})});a();setInterval(a,1e3);</script>
+</head>
+
+<body>
+  <main>
+    <header>
+      <div class="title-group">
+        <h1><span aria-hidden="true">✈</span> Flight Deck Quick Links</h1>
+        <p>EPLS Leszno · EPPO Poznań · Pre-flight &amp; Airfield Ops</p>
+      </div>
+      <output id="utc_clock" class="utc-pill" aria-label="Current UTC time">--:--:-- UTC</output>
+    </header>
+
+    <section aria-labelledby="sec_plan">
+      <h2 id="sec_plan">Planning &amp; Airfield Weather</h2>
+      <div class="grid">
+        <a class="card card-primary" href="./flight.html?z=8&amp;lon=16.5238&amp;lat=51.8320">
+          <div class="card-main">
+            <span class="card-title">VFR Flight Planner</span>
+            <span class="card-sub">Route · Wind · NavLog · Maps</span>
+          </div>
+          <span class="badge" aria-hidden="true">🗺</span>
+        </a>
+
+        <a class="card card-emerald" href="https://lotniskoleszno.pl/meteo/" target="_blank" rel="noopener">
+          <div class="card-main">
+            <span class="card-title">EPLS Meteo</span>
+            <span class="card-sub">lotniskoleszno.pl live station</span>
+          </div>
+          <span class="badge" aria-hidden="true">⛅</span>
+        </a>
+      </div>
+    </section>
+
+    <section aria-labelledby="sec_lights">
+      <h2 id="sec_lights">EPLS Runway Lights (SMS Control)</h2>
+      <div class="grid">
+        <a class="card card-amber" data-sms-phone="+48577215344" data-sms-body="On m 60" href="sms:+48577215344?&amp;body=On%20m%2060">
+          <div class="card-main">
+            <span class="card-title">EPLS Lights · 60 min</span>
+            <span class="card-sub">SMS "On m 60" → +48 577 215 344</span>
+          </div>
+          <span class="badge" aria-hidden="true">💡</span>
+        </a>
+
+        <a class="card card-amber" data-sms-phone="+48577215344" data-sms-body="On m 10" href="sms:+48577215344?&amp;body=On%20m%2010">
+          <div class="card-main">
+            <span class="card-title">EPLS Lights · 10 min</span>
+            <span class="card-sub">SMS "On m 10" → +48 577 215 344</span>
+          </div>
+          <span class="badge" aria-hidden="true">🔆</span>
+        </a>
+      </div>
+    </section>
+
+    <section aria-labelledby="sec_radio">
+      <h2 id="sec_radio">LiveATC Radio Streams</h2>
+      <div class="grid">
+        <a class="card" href="https://d.liveatc.net/epls2" target="_blank" rel="noopener">
+          <div class="card-main">
+            <span class="card-title">EPLS CTAF / Radio</span>
+            <span class="card-sub">Leszno Radio stream</span>
+          </div>
+          <span class="badge" aria-hidden="true">🎧</span>
+        </a>
+
+        <a class="card" href="https://d.liveatc.net/eppo2" target="_blank" rel="noopener">
+          <div class="card-main">
+            <span class="card-title">EPPO Twr / App / FIS</span>
+            <span class="card-sub">Poznań ATC &amp; FIS stream</span>
+          </div>
+          <span class="badge" aria-hidden="true">📡</span>
+        </a>
+      </div>
+    </section>
+
+    <section aria-labelledby="sec_adsb">
+      <h2 id="sec_adsb">ADS-B Traffic &amp; UTC Replay</h2>
+      <div class="grid">
+        <a class="card" href="https://globe.adsbexchange.com/" target="_blank" rel="noopener">
+          <div class="card-main">
+            <span class="card-title">ADS-B Exchange</span>
+            <span class="card-sub">Live global radar map</span>
+          </div>
+          <span class="badge" aria-hidden="true">🛩</span>
+        </a>
+
+        <a class="card" href="https://map.adsbexchange.com/sync/feeder.html?5A&amp;SPSAOT" target="_blank" rel="noopener">
+          <div class="card-main">
+            <span class="card-title">Feeder SPSAOT</span>
+            <span class="card-sub">ADS-B Exchange feeder status</span>
+          </div>
+          <span class="badge" aria-hidden="true">📶</span>
+        </a>
+      </div>
+
+      <div class="grid grid-3">
+        <a class="card card-replay" data-replay-hours="1" href="https://globe.adsbexchange.com/" target="_blank" rel="noopener">
+          <div class="card-main">
+            <span class="card-title">Replay −1h</span>
+            <span class="card-sub" data-replay-label>UTC −1h</span>
+          </div>
+        </a>
+
+        <a class="card card-replay" data-replay-hours="2" href="https://globe.adsbexchange.com/" target="_blank" rel="noopener">
+          <div class="card-main">
+            <span class="card-title">Replay −2h</span>
+            <span class="card-sub" data-replay-label>UTC −2h</span>
+          </div>
+        </a>
+
+        <a class="card card-replay" data-replay-hours="4" href="https://globe.adsbexchange.com/" target="_blank" rel="noopener">
+          <div class="card-main">
+            <span class="card-title">Replay −4h</span>
+            <span class="card-sub" data-replay-label>UTC −4h</span>
+          </div>
+        </a>
+      </div>
+    </section>
+  </main>
+
+</body>
+
 </html>

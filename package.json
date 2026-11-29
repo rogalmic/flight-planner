@@ -1,9 +1,15 @@
 {
   "name": "flight-planner",
-  "version": "0.0.8",
-  "description": "VFR Flight Planner",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "VFR Flight Planner — standalone single-file HTML flight planning & navigation log tool",
   "main": "flight.html",
-  "scripts": {},
+  "scripts": {
+    "dev": "vite",
+    "build": "node ./scripts/build.mjs",
+    "test": "node ./scripts/verify.mjs",
+    "preview": "vite preview --outDir ../dist"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/rogalmic/flight-planner.git"
@@ -11,7 +17,9 @@
   "keywords": [
     "vfr",
     "flight",
-    "plan"
+    "plan",
+    "aviation",
+    "openlayers"
   ],
   "author": {
     "name": "Michal Rogalinski",
@@ -22,7 +30,13 @@
     "url": "https://github.com/rogalmic/flight-planner/issues"
   },
   "homepage": "https://github.com/rogalmic/flight-planner#readme",
+  "dependencies": {
+    "ol": "^10.11.0"
+  },
   "devDependencies": {
-    "osm-tile-downloader": "rogalmic/osm-tile-downloader#master"
+    "osm-tile-downloader": "rogalmic/osm-tile-downloader#master",
+    "rollup": "^4.59.0",
+    "vite": "^6.4.6",
+    "vite-plugin-singlefile": "^2.3.4"
   }
 }
