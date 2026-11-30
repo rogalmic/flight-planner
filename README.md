@@ -8,7 +8,7 @@ Click below to try online:
 
 ## Highlights
 
-* **True Single-File HTML Deliverable:** Both `flight.html` and `links.html` compile into **100% standalone single HTML files** in the repository root (all CSS, SVG icons, navigation & geomagnetic math, and tree-shaken OpenLayers inlined — zero external runtime files required). Works directly on **GitHub Pages**, **local `file:///`**, or copied onto any phone/tablet/USB stick.
+* **True Single-File HTML Deliverable:** Compiles into a **100% standalone single HTML file** (`flight.html` / `index.html`) in the repository root (all CSS, SVG icons, navigation & geomagnetic math, and tree-shaken OpenLayers inlined — zero external runtime files required). Works directly on **GitHub Pages**, **local `file:///`**, or copied onto any phone/tablet/USB stick.
 * **Responsive Across All Screens:** Ergonomic interface across mobile phones (`320px+` touch drawers & bottom sheet), cockpit tablets, and `4K`/ultrawide monitors, with an always-visible bottom distance scale and a dedicated `Ctrl+P` kneeboard print layout.
 * **Great-Circle, Wind Triangle & WMM2025 Navigation:**
   * Spherical great-circle route geometry & initial true track bearing (with `±180°` antimeridian wrapping)
@@ -51,20 +51,19 @@ Click below to try online:
 * [Esri World Imagery — Satellite](https://rogalmic.github.io/flight-planner/flight.html?z=12&lon=16.5238&lat=51.8320&remote_tile_url=https%3A%2F%2Fserver.arcgisonline.com%2FArcGIS%2Frest%2Fservices%2FWorld_Imagery%2FMapServer%2Ftile%2F%7Bz%7D%2F%7By%7D%2F%7Bx%7D)
 * [CyclOSM — High-Contrast Landmarks](https://rogalmic.github.io/flight-planner/flight.html?z=9&lon=16.5238&lat=51.8320&remote_tile_url=https%3A%2F%2F%7Ba-c%7D.tile-cyclosm.openstreetmap.fr%2Fcyclosm%2F%7Bz%7D%2F%7Bx%7D%2F%7By%7D.png)
 * [FAA VFR Sectional — USA (Nautical Units)](https://rogalmic.github.io/flight-planner/flight.html?log_units=nautical&z=9&lon=-97.479&lat=39.408&remote_tile_url=https%3A%2F%2Ftiles.arcgis.com%2Ftiles%2FssFJjBXIUyZDrSYZ%2Farcgis%2Frest%2Fservices%2FVFR_Sectional%2FMapServer%2Ftile%2F%7Bz%7D%2F%7By%7D%2F%7Bx%7D)
-* [Aviation Quick Links Launchpad (`links.html`)](https://rogalmic.github.io/flight-planner/links.html)
 
 ## Development & Building
 
-Modular source files live in `./src/` (`flight.html`, `links.html`, `main.js`, `geodesy.js`, `wmm.js`, `formats.js`, `maps.js`, `metar.js`, `offline-tiles.js`, `styles.css`) and compile into standalone single-file `flight.html` and `links.html` in the repository root via **Vite + `vite-plugin-singlefile`**.
+Modular source files live in `./src/` (`flight.html`, `main.js`, `geodesy.js`, `wmm.js`, `formats.js`, `maps.js`, `metar.js`, `offline-tiles.js`, `styles.css`) and compile into standalone single-file `flight.html` / `index.html` in the repository root via **Vite + `vite-plugin-singlefile`**.
 
 ```shell
 npm install
 npm run dev     # Start local dev server with HMR
-npm run build   # Build standalone single-file flight.html & links.html in repo root
+npm run build   # Build standalone single-file HTML in repo root
 npm test        # Run verification suite
 ```
 
-Because `npm run build` outputs standalone `flight.html` and `links.html` directly to the repository root, pushing to `master` serves the app straight from **GitHub Pages** without any custom hosting configuration.
+Because `npm run build` outputs standalone `flight.html` and `index.html` directly to the repository root, pushing to `master` serves the app straight from **GitHub Pages** without any custom hosting configuration.
 
 ## Disclaimer & Third-Party Licenses
 
