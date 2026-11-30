@@ -2,8 +2,8 @@ import { greatCircleSegments } from './geodesy.js';
 
 const DB_NAME = 'vfr_planner_tiles_v1';
 const STORE_NAME = 'tiles';
-const MAX_CORRIDOR_TILES = 320;
-const MAX_TOTAL_CACHED_TILES = 1800;
+const MAX_CORRIDOR_TILES = 900;
+const MAX_TOTAL_CACHED_TILES = 6000;
 
 let dbPromise = null;
 let writesSincePrune = 0;
@@ -191,21 +191,27 @@ export function resolveTileTemplateUrl(template, z, x, y) {
 }
 
 /**
- * Collect corridor tiles (z = minZoom..min(10, maxZoom)) plus 3x3 terminal airfield rings
- * (z = 11..12) around every route waypoint (departure, turnpoints, destination).
+ * Collect sharp mobile-ready corridor tiles (z = minZoom..12 along the full route)
+ * plus high-resolution airfield rings (z = 13..14) around every waypoint.
  */
 export function collectCorridorTiles(
   lonLatVertices,
   minZoom = 5,
-  maxZoom = 12,
+  maxZoom = 14,
   maxTiles = MAX_CORRIDOR_TILES
 ) {
+  const isSinglePoint = lonLatVertices.length === 1;
   const samplePts = [];
-  if (lonLatVertices.length === 1) {
+  if (isSinglePoint) {
     samplePts.push(lonLatVertices[0]);
   } else {
     for (let i = 0; i < lonLatVertices.length - 1; i++) {
-      const segs = greatCircleSegments(lonLatVertices[i], lonLatVertices[i + 1], 36);
+      const [lon1, lat1] = lonLatVertices[i];
+      const [lon2, lat2] = lonLatVertices[i + 1];
+      // Dense ~1.8 km sampling so zero z=11/12 tiles are skipped on long legs
+      const approxDeg = Math.hypot(lon2 - lon1, lat2 - lat1);
+      const steps = Math.min(280, Math.max(48, Math.ceil(approxDeg * 60)));
+      const segs = greatCircleSegments(lonLatVertices[i], lonLatVertices[i + 1], steps);
       for (const seg of segs) {
         for (const pt of seg) samplePts.push(pt);
       }
@@ -235,16 +241,33 @@ export function collectCorridorTiles(
     return false;
   };
 
-  // 1. En-route corridor (z = minZoom..10)
-  const corridorMaxZ = Math.min(10, maxZoom);
+  if (isSinglePoint) {
+    // Local flying area around current map center when no route is plotted
+    for (let z = minZoom; z <= Math.min(14, maxZoom); z++) {
+      const pad = z <= 13 ? 2 : 1;
+      if (pushHalo(samplePts, z, pad)) return tiles;
+    }
+    return tiles;
+  }
+
+  // 1. Full-width en-route corridor (z = minZoom..11 with 3x3 halo, z = 12 along track)
+  const corridorMaxZ = Math.min(12, maxZoom);
   for (let z = minZoom; z <= corridorMaxZ; z++) {
-    const pad = z <= 8 ? 1 : 0;
+    const pad = z <= 11 ? 1 : 0;
     if (pushHalo(samplePts, z, pad)) return tiles;
   }
 
-  // 2. High-detail terminal rings (z = 11..12) around departure, turnpoints & destination
-  for (let z = Math.max(11, minZoom); z <= Math.min(12, maxZoom); z++) {
-    if (pushHalo(lonLatVertices, z, 1)) return tiles;
+  // 2. Ensure 3x3 halo at z=12 around every waypoint
+  if (maxZoom >= 12 && minZoom <= 12) {
+    if (pushHalo(lonLatVertices, 12, 1)) return tiles;
+  }
+
+  // 3. High-DPI terminal / airfield detail (z=13 5x5 ~24km, z=14 3x3 ~7km) around waypoints
+  if (maxZoom >= 13 && minZoom <= 13) {
+    if (pushHalo(lonLatVertices, 13, 2)) return tiles;
+  }
+  if (maxZoom >= 14 && minZoom <= 14) {
+    if (pushHalo(lonLatVertices, 14, 1)) return tiles;
   }
 
   return tiles;
@@ -270,7 +293,7 @@ export async function cacheRouteCorridorTiles({
   // 1. Overview fallback tiles (e.g. z=5..7 under OpenFlightMaps or FAA Sectional)
   if (preset.fallbackUrl && (preset.minZoom ?? 0) > 5) {
     const fbMaxZ = Math.min(7, (preset.minZoom ?? 7) - 1);
-    const fbTiles = collectCorridorTiles(lonLatVertices, 5, fbMaxZ, 60);
+    const fbTiles = collectCorridorTiles(lonLatVertices, 5, fbMaxZ, 80);
     for (const t of fbTiles) {
       jobs.push({
         cacheKey: `fallback-${preset.id}/${t.z}/${t.x}/${t.y}`,
@@ -279,9 +302,9 @@ export async function cacheRouteCorridorTiles({
     }
   }
 
-  // 2. Primary map corridor (z=min..10) + terminal airfield rings (z=11..12)
+  // 2. Primary map corridor (z=min..12) + high-DPI airfield rings (z=13..14)
   const minZ = Math.max(5, preset.minZoom ?? 5);
-  const maxZ = Math.min(12, preset.maxZoom ?? 12);
+  const maxZ = Math.min(14, preset.maxZoom ?? 14);
   const baseTiles = collectCorridorTiles(lonLatVertices, minZ, maxZ, MAX_CORRIDOR_TILES);
   for (const t of baseTiles) {
     jobs.push({
@@ -305,7 +328,7 @@ export async function cacheRouteCorridorTiles({
   let stored = 0;
   onProgress?.(0, jobs.length);
 
-  const concurrency = 4;
+  const concurrency = 6;
   let cursor = 0;
 
   async function worker() {

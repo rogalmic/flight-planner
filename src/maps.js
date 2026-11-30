@@ -30,6 +30,7 @@ export const BUILTIN_MAPS = [
     url: OFM_BASE_URL,
     minZoom: 7,
     maxZoom: 12,
+    tilePixelRatio: 2,
     includesAero: true,
     fallbackUrl: 'https://{a-d}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
     attributions: [
@@ -218,6 +219,74 @@ function assignBlobToTileImage(img, blob) {
   img.src = objUrl;
 }
 
+async function decodeBlobToImageSource(blob) {
+  if (typeof createImageBitmap === 'function') {
+    return await createImageBitmap(blob);
+  }
+  return new Promise((resolve, reject) => {
+    const objUrl = URL.createObjectURL(blob);
+    const tmpImg = new Image();
+    tmpImg.onload = () => {
+      URL.revokeObjectURL(objUrl);
+      resolve(tmpImg);
+    };
+    tmpImg.onerror = (err) => {
+      URL.revokeObjectURL(objUrl);
+      reject(err);
+    };
+    tmpImg.src = objUrl;
+  });
+}
+
+/**
+ * When offline (or zoomed past max cached zoom), walk parent tiles in IndexedDB (dz = 1..5)
+ * so OpenLayers renders from the sharpest cached zoom (e.g. z=12/13) instead of stretching
+ * a blurry overview tile (z=5..7) from its small RAM cache.
+ */
+async function tryRenderAncestorTile(img, cacheNamespace, z, x, y, isPickedFolder) {
+  const maxDz = Math.min(5, z - 4);
+  for (let dz = 1; dz <= maxDz; dz++) {
+    const pz = z - dz;
+    const px = x >> dz;
+    const py = y >> dz;
+    const parentBlob = isPickedFolder
+      ? getPickedTileFile(pz, px, py)
+      : await getCachedTileBlob(`${cacheNamespace}/${pz}/${px}/${py}`);
+    if (!parentBlob) continue;
+
+    try {
+      const source = await decodeBlobToImageSource(parentBlob);
+      const scale = 1 << dz;
+      const subX = x & (scale - 1);
+      const subY = y & (scale - 1);
+      const sw = source.width / scale;
+      const sh = source.height / scale;
+
+      const outSize = Math.max(256, source.width);
+      const canvas = document.createElement('canvas');
+      canvas.width = outSize;
+      canvas.height = outSize;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(source, subX * sw, subY * sh, sw, sh, 0, 0, outSize, outSize);
+      if (typeof source.close === 'function') source.close();
+
+      const croppedBlob = await new Promise((resolve) =>
+        canvas.toBlob(resolve, 'image/png')
+      );
+      if (croppedBlob) {
+        assignBlobToTileImage(img, croppedBlob);
+        return true;
+      }
+    } catch {
+      // try next ancestor level
+    }
+  }
+  return false;
+}
+
 function buildOfflineAwareTileLoader(cacheNamespace, { isPickedFolder = false } = {}) {
   return (imageTile, src) => {
     const img = imageTile.getImage();
@@ -228,7 +297,9 @@ function buildOfflineAwareTileLoader(cacheNamespace, { isPickedFolder = false } 
       if (file) {
         assignBlobToTileImage(img, file);
       } else {
-        imageTile.setState(TileState.EMPTY);
+        tryRenderAncestorTile(img, cacheNamespace, z, x, y, true).then((rendered) => {
+          if (!rendered) imageTile.setState(TileState.EMPTY);
+        });
       }
       return;
     }
@@ -246,7 +317,8 @@ function buildOfflineAwareTileLoader(cacheNamespace, { isPickedFolder = false } 
       }
 
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        imageTile.setState(TileState.ERROR);
+        const rendered = await tryRenderAncestorTile(img, cacheNamespace, z, x, y, false);
+        if (!rendered) imageTile.setState(TileState.ERROR);
         return;
       }
 
@@ -266,9 +338,12 @@ function buildOfflineAwareTileLoader(cacheNamespace, { isPickedFolder = false } 
           imageTile.setState(TileState.EMPTY);
           return;
         }
-        imageTile.setState(TileState.ERROR);
+        const rendered = await tryRenderAncestorTile(img, cacheNamespace, z, x, y, false);
+        if (!rendered) imageTile.setState(TileState.ERROR);
       } catch {
-        // Fallback for custom non-CORS tile servers when online
+        // Offline drop before navigator.onLine updated, or custom non-CORS server
+        const rendered = await tryRenderAncestorTile(img, cacheNamespace, z, x, y, false);
+        if (rendered) return;
         if (typeof navigator === 'undefined' || navigator.onLine !== false) {
           img.src = src;
         } else {
@@ -286,6 +361,7 @@ export function createMapLayerController() {
   });
   const fallbackLayer = new TileLayer({
     className: 'ol-layer-map-tiles',
+    cacheSize: 512,
     source: fallbackSource,
     visible: false
   });
@@ -296,6 +372,7 @@ export function createMapLayerController() {
   });
   const primaryLayer = new TileLayer({
     className: 'ol-layer-map-tiles',
+    cacheSize: 512,
     source: primarySource
   });
 
@@ -303,6 +380,7 @@ export function createMapLayerController() {
     url: OFM_AERO_URL,
     minZoom: 7,
     maxZoom: 12,
+    tilePixelRatio: 2,
     wrapX: true,
     crossOrigin: null,
     tileLoadFunction: buildOfflineAwareTileLoader('ofm-aero'),
@@ -312,6 +390,7 @@ export function createMapLayerController() {
   });
   const aeroLayer = new TileLayer({
     className: 'ol-layer-map-tiles',
+    cacheSize: 512,
     source: aeroSource,
     minZoom: 6.5,
     opacity: 0.92,
@@ -342,6 +421,7 @@ export function createMapLayerController() {
       url: preset.url,
       minZoom: preset.minZoom ?? 0,
       maxZoom: preset.maxZoom ?? 19,
+      tilePixelRatio: preset.tilePixelRatio ?? 1,
       wrapX: true,
       crossOrigin: null,
       attributions: preset.attributions,

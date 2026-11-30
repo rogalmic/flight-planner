@@ -1885,7 +1885,7 @@ el.cacheCorridorBtn.addEventListener('click', async () => {
       aeroUrl: OFM_AERO_URL,
       lonLatVertices: targetPts,
       onProgress: (done, total) => {
-        el.offlineCacheStatus.textContent = `1/2 Caching ${preset.label}${includeAero ? ' + Aero' : ''} (z6–12): ${done} / ${total} tiles…`;
+        el.offlineCacheStatus.textContent = `1/2 Caching ${preset.label}${includeAero ? ' + Aero' : ''} (z6–14): ${done} / ${total} tiles…`;
       }
     });
 

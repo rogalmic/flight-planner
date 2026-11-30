@@ -114,10 +114,11 @@ const kmlStr = exportRouteToKml(sampleRoute, 'EPLS-EPPO');
 assert(kmlStr.includes('16.523800,51.832000,0'));
 
 // 8. Verify Offline Corridor + Terminal Tile Collector, Age Formatter & Service Worker
-const corridorTiles = collectCorridorTiles(sampleRoute, 6, 12);
-assert(corridorTiles.length > 0 && corridorTiles.length <= 320);
-assert(corridorTiles.some((t) => t.z === 11), 'Must include z=11 airfield terminal tiles');
-assert(corridorTiles.some((t) => t.z === 12), 'Must include z=12 airfield terminal tiles');
+const corridorTiles = collectCorridorTiles(sampleRoute, 6, 14);
+assert(corridorTiles.length > 0 && corridorTiles.length <= 900);
+assert(corridorTiles.some((t) => t.z === 12), 'Must include z=12 corridor tiles');
+assert(corridorTiles.some((t) => t.z === 13), 'Must include z=13 airfield terminal tiles');
+assert(corridorTiles.some((t) => t.z === 14), 'Must include z=14 runway/airfield detail tiles');
 assert.equal(
   resolveTileTemplateUrl('https://{a-c}.tile.osm.org/{z}/{x}/{y}.png', 7, 70, 42),
   'https://b.tile.osm.org/7/70/42.png'
