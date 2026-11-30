@@ -6,8 +6,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="VFR Planner">
   <meta name="description" content="Standalone single-file VFR Flight Planner with great-circle routing, WMM2025 auto-declination, wind triangle, GPX/KML/GeoJSON import/export, live METAR map, and offline tile caching.">
   <title>✈ VFR Flight Planner</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Cpath fill='%2338bdf8' d='M27.6 4.4a1.5 1.5 0 0 0-1.6-.3L4.7 12.6a1.2 1.2 0 0 0 .1 2.3l8.4 2.7 2.7 8.4a1.2 1.2 0 0 0 2.3.1L26.7 6a1.5 1.5 0 0 0-.3-1.6Z'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -31,6 +37,15 @@
           <span class="brand-icon" aria-hidden="true">✈</span>
           <span class="brand-title">VFR</span>
           <span id="route_badge" class="route-badge">Tap map to plan</span>
+          <span id="leg_count_badge" class="leg-count-badge" hidden title="Number of route legs">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4.5 18L11.5 6l8 9" />
+              <circle cx="4.5" cy="18" r="2.9" fill="currentColor" stroke="none" />
+              <circle cx="11.5" cy="6" r="2.9" fill="currentColor" stroke="none" />
+              <circle cx="19.5" cy="15" r="2.9" fill="currentColor" stroke="none" />
+            </svg>
+            <span id="leg_count_val">0</span>
+          </span>
           <span id="log_chevron" class="log-chevron" hidden aria-hidden="true">▾</span>
         </button>
 
@@ -150,6 +165,7 @@
         <span class="legend-item"><i class="dot dot-mvfr"></i>MVFR</span>
         <span class="legend-item"><i class="dot dot-ifr"></i>IFR</span>
         <span class="legend-item"><i class="dot dot-lifr"></i>LIFR</span>
+        <span id="metar_status_badge" class="metar-status-badge" hidden></span>
         <button type="button" id="metar_refresh_btn" class="legend-refresh" title="Refresh live METAR data (auto-updates every 10 min)" aria-label="Refresh METARs">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
@@ -158,7 +174,7 @@
       </div>
     </div>
 
-    <!-- Right-Edge Compact Button Stack: [Zoom In, Zoom Out, Live GPS Track] + Gap + [Show Full Route, Reverse, Clear] -->
+    <!-- Right-Edge Compact Button Stack: [Zoom In, Zoom Out, Live GPS Track] + Gap + [Lock Route, Show Full Route, Reverse, Clear] -->
     <div class="map-fab-stack" role="toolbar" aria-label="Map and route quick actions">
       <button type="button" id="zoom_in_btn" class="fab-btn" title="Zoom in" aria-label="Zoom in">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
@@ -172,6 +188,10 @@
 
       <div class="fab-gap" aria-hidden="true"></div>
 
+      <button type="button" id="lock_route_btn" class="fab-btn fab-btn-lock" aria-pressed="false" disabled title="Lock route to prevent accidental edits" aria-label="Lock or unlock route">
+        <svg class="icon-unlocked" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 7.4-2" /></svg>
+        <svg class="icon-locked" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /><circle cx="12" cy="16" r="1.3" fill="currentColor" stroke="none" /></svg>
+      </button>
       <button type="button" id="fit_route_btn" class="fab-btn" disabled title="Show full route on screen" aria-label="Show full route">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
       </button>
@@ -188,7 +208,6 @@
       <div class="navlog-header">
         <div class="navlog-title-wrap">
           <h2 id="navlog_title" class="navlog-title">Navigation Log</h2>
-          <output id="navlog_summary" class="navlog-summary">0 km · 0 min</output>
         </div>
         <div class="navlog-header-actions">
           <button type="button" id="copy_csv_btn" class="mini-btn" title="Copy CSV to clipboard">Copy CSV</button>
@@ -288,21 +307,23 @@
     </div>
   </dialog>
 
-  <!-- Offline Map Cache & Local Folder Dialog -->
+  <!-- Offline Pre-Flight Preparation & Local Folder Dialog -->
   <dialog id="offline_dialog" class="modal-dialog" aria-labelledby="offline_dialog_title">
     <div class="modal-card">
       <div class="modal-header">
-        <h2 id="offline_dialog_title">Offline Map Tiles</h2>
+        <h2 id="offline_dialog_title">Offline Pre-Flight Pack</h2>
         <button type="button" class="mini-btn" data-close-dialog aria-label="Close">✕</button>
       </div>
       <div class="modal-section">
-        <h3>1. Browser Route Tile Cache (Mobile &amp; Web)</h3>
-        <p class="modal-desc">Cache map tiles along your active route corridor (zoom 5–10, up to 200 tiles) in browser IndexedDB so they work offline in flight.</p>
+        <h3>1. Prepare Active Route for Offline Flight</h3>
+        <p class="modal-desc">Downloads route corridor + airfield terminal tiles (<code>z6–12</code>, including <strong>+ Aero</strong> airspace when active), corridor METAR stations, and 48h forecast winds aloft into local device storage.</p>
         <div class="modal-actions" style="justify-content: flex-start;">
-          <button type="button" id="cache_corridor_btn" class="hud-btn hud-btn-primary">Cache Active Route Tiles</button>
-          <button type="button" id="clear_tile_cache_btn" class="hud-btn">Clear Cache</button>
+          <button type="button" id="cache_corridor_btn" class="hud-btn hud-btn-primary">Prepare Route for Offline</button>
+          <button type="button" id="install_pwa_btn" class="hud-btn hud-btn-tonal" hidden>📲 Install App</button>
+          <button type="button" id="clear_tile_cache_btn" class="hud-btn">Clear Tile Cache</button>
         </div>
         <p id="offline_cache_status" class="status-note">Cached tiles in browser: 0</p>
+        <p id="pwa_status_note" class="status-note" hidden></p>
       </div>
       <div class="modal-section">
         <h3>2. Load Local <code>{z}/{x}/{y}</code> Tile Folder</h3>
@@ -312,6 +333,21 @@
           <button type="button" id="pick_folder_btn" class="hud-btn hud-btn-tonal">Select Local Tile Folder…</button>
           <span id="folder_status" class="status-note"></span>
         </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Offline Cached Corridor Weather Briefing Dialog -->
+  <dialog id="offline_wx_dialog" class="modal-dialog" aria-labelledby="offline_wx_title">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h2 id="offline_wx_title">⛅ Offline Route Weather Cache</h2>
+        <button type="button" class="mini-btn" data-close-dialog aria-label="Close">✕</button>
+      </div>
+      <p id="offline_wx_banner" class="legal-disclaimer">Offline mode — showing last cached corridor observations.</p>
+      <div id="offline_wx_list" class="offline-wx-list"></div>
+      <div class="modal-actions">
+        <button type="button" class="hud-btn hud-btn-primary" data-close-dialog>Close</button>
       </div>
     </div>
   </dialog>
@@ -346,7 +382,7 @@
         <div>
           <h3>Plotting, Sharing &amp; Formats</h3>
           <ul>
-            <li><strong>Plot Route:</strong> Tap or click anywhere on the map to add waypoints. Tap <strong>✓ Finish</strong> (or double-click) to finalize.</li>
+            <li><strong>Plot &amp; Lock Route:</strong> Tap or click anywhere on the map to add waypoints, then tap <strong>✓ Finish</strong> (or double-click). Tap the <strong>padlock icon</strong> on the right edge to lock the route against accidental edits in flight.</li>
             <li><strong>Import / Export:</strong> Export to <strong>CSV, GPX, KML, or GeoJSON</strong>, or drag &amp; drop any <code>.gpx/.kml/.geojson</code> file straight onto the map.</li>
             <li><strong>Share Permalink:</strong> Click <strong>Share</strong> to send or copy a self-contained route URL.</li>
             <li><strong>Named Plans:</strong> Click <strong>✎</strong> next to <strong>Plan</strong> to name or delete saved routes.</li>
@@ -358,7 +394,7 @@
             <li><strong>Auto Declination (WMM2025):</strong> <code>Decl → Auto</code> computes offline magnetic variation automatically for your route midpoint.</li>
             <li><strong>Aloft Winds &amp; Live METARs:</strong> Tap <strong>☁</strong> in Wind for forecast winds aloft, or toggle <strong>⛅ METARs</strong> for live station dots.</li>
             <li><strong>Cockpit Night Mode:</strong> Toggle <strong>🌙</strong> to dim bright daytime map tiles.</li>
-            <li><strong>Offline Maps:</strong> Use <strong>Offline</strong> to cache route tiles in browser IndexedDB or open a local <code>{z}/{x}/{y}</code> folder.</li>
+            <li><strong>Offline Pre-Flight Pack:</strong> Use <strong>Offline → Prepare Route for Offline</strong> before takeoff to cache corridor + airfield tiles (including <strong>+ Aero</strong>), METARs, and 48h winds aloft—or open a local <code>{z}/{x}/{y}</code> folder.</li>
           </ul>
         </div>
       </div>

@@ -13,8 +13,11 @@ import Text from 'ol/style/Text.js';
 import { IEM_ASOS_NETWORKS } from './metar-networks.js';
 
 const IEM_CURRENTS_BASE = 'https://mesonet.agron.iastate.edu/api/1/currents.geojson?network=';
+const STORAGE_METAR_CACHE_KEY = 'vfr_planner_metar_cache_v1';
+const MAX_PERSISTED_STATIONS = 600;
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const AUTO_REFRESH_MS = 10 * 60 * 1000;
+const STALE_WARN_MS = 35 * 60 * 1000;
 const MIN_SPIN_MS = 5000;
 const MAX_NETWORKS_PER_VIEW = 16;
 
@@ -25,6 +28,17 @@ export const FLIGHT_CATEGORY_COLORS = {
   LIFR: '#e879f9',
   UNKNOWN: '#94a3b8'
 };
+
+export function formatAgeCompact(timestampMs) {
+  if (!Number.isFinite(timestampMs) || timestampMs <= 0) return '';
+  const diffMs = Math.max(0, Date.now() - timestampMs);
+  if (diffMs < 90_000) return 'now';
+  const mins = Math.round(diffMs / 60_000);
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
 
 /**
  * Parse a single raw METAR string into station ID, wind, observation time, and flight category.
@@ -139,7 +153,7 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;');
 }
 
-function findVisibleNetworks(viewExtentLonLat) {
+function findVisibleNetworks(viewExtentLonLat, maxNets = MAX_NETWORKS_PER_VIEW) {
   const [vMinLon, vMinLat, vMaxLon, vMaxLat] = viewExtentLonLat;
   const centerLon = (vMinLon + vMaxLon) / 2;
   const centerLat = (vMinLat + vMaxLat) / 2;
@@ -161,16 +175,17 @@ function findVisibleNetworks(viewExtentLonLat) {
   }
 
   hits.sort((a, b) => a.distSq - b.distSq);
-  return hits.slice(0, MAX_NETWORKS_PER_VIEW).map((h) => h.netId);
+  return hits.slice(0, maxNets).map((h) => h.netId);
 }
 
 /**
  * Create the interactive OpenLayers METAR station layer + hover/click popup controller
- * powered by Public Domain Iowa Environmental Mesonet (Iowa State University).
+ * powered by Public Domain Iowa Environmental Mesonet (Iowa State University),
+ * with localStorage persistence and offline/staleness age indicators.
  */
 export function createMetarMapController(
   map,
-  { onApplyWind, canInterceptClick, onQueryingChange }
+  { onApplyWind, canInterceptClick, onQueryingChange, onStatusChange }
 ) {
   const metarSource = new VectorSource({
     attributions: [
@@ -239,15 +254,145 @@ export function createMetarMapController(
   });
   map.addOverlay(popupOverlay);
 
+  // Persisted station store: icao -> { icao, lon, lat, raw, siteName, savedAt }
+  const persistedRecords = new Map();
+  let lastOnlineSyncAt = 0;
+  let lastFetchFailed = false;
+  let persistDebounceTimer = null;
+
   let enabled = false;
   let pinnedFeature = null;
   const networkCacheTime = new Map();
   const inFlightNetworks = new Set();
   let moveTimer = null;
   let autoRefreshTimer = null;
+  let ageTickerTimer = null;
   let spinUntil = 0;
   let spinStopTimer = null;
   let isSpinning = false;
+
+  function upsertFeatureFromRecord(rec) {
+    const parsed = parseMetarLine(rec.raw);
+    if (!parsed) return false;
+    const id = rec.icao || parsed.icao;
+    const olFeat = new Feature({
+      geometry: new Point(fromLonLat([rec.lon, rec.lat])),
+      ...parsed,
+      icao: id,
+      siteName: rec.siteName || '',
+      lon: rec.lon,
+      lat: rec.lat,
+      savedAt: rec.savedAt || lastOnlineSyncAt
+    });
+    olFeat.setId(id);
+    const existing = metarSource.getFeatureById(id);
+    if (existing) metarSource.removeFeature(existing);
+    metarSource.addFeature(olFeat);
+    return true;
+  }
+
+  function hydratePersistedCache() {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const rawJson = localStorage.getItem(STORAGE_METAR_CACHE_KEY);
+      if (!rawJson) return;
+      const data = JSON.parse(rawJson);
+      if (Number.isFinite(data?.lastSyncAt)) {
+        lastOnlineSyncAt = data.lastSyncAt;
+      }
+      if (Array.isArray(data?.stations)) {
+        for (const row of data.stations) {
+          const [icao, lon, lat, raw, siteName, savedAt] = row;
+          if (icao && Number.isFinite(lon) && Number.isFinite(lat) && raw) {
+            persistedRecords.set(icao, {
+              icao,
+              lon,
+              lat,
+              raw,
+              siteName: siteName || '',
+              savedAt: savedAt || lastOnlineSyncAt
+            });
+          }
+        }
+      }
+    } catch {
+      // ignore corrupted cache
+    }
+  }
+
+  function scheduleSaveMetarCache() {
+    if (typeof localStorage === 'undefined') return;
+    if (persistDebounceTimer) clearTimeout(persistDebounceTimer);
+    persistDebounceTimer = setTimeout(() => {
+      try {
+        const sorted = [...persistedRecords.values()]
+          .sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0))
+          .slice(0, MAX_PERSISTED_STATIONS);
+
+        if (persistedRecords.size > MAX_PERSISTED_STATIONS) {
+          persistedRecords.clear();
+          for (const rec of sorted) persistedRecords.set(rec.icao, rec);
+        }
+
+        const payload = {
+          lastSyncAt: lastOnlineSyncAt,
+          stations: sorted.map((r) => [
+            r.icao,
+            Number(r.lon.toFixed(4)),
+            Number(r.lat.toFixed(4)),
+            r.raw,
+            r.siteName || '',
+            r.savedAt || lastOnlineSyncAt
+          ])
+        };
+        localStorage.setItem(STORAGE_METAR_CACHE_KEY, JSON.stringify(payload));
+      } catch {
+        // ignore storage quota errors
+      }
+    }, 350);
+  }
+
+  hydratePersistedCache();
+
+  function emitStatus() {
+    const isBrowserOffline =
+      typeof navigator !== 'undefined' && navigator.onLine === false;
+    const isOffline = isBrowserOffline || lastFetchFailed;
+    const ageMs = lastOnlineSyncAt > 0 ? Date.now() - lastOnlineSyncAt : Infinity;
+    const isStale = ageMs >= STALE_WARN_MS;
+    const ageTxt = formatAgeCompact(lastOnlineSyncAt);
+
+    let label = '';
+    if (lastOnlineSyncAt > 0) {
+      if (isOffline) {
+        label = `Offline · ${ageTxt === 'now' ? '<1m' : ageTxt} old`;
+      } else if (isStale) {
+        label = `Stale · ${ageTxt}`;
+      } else {
+        label = ageTxt === 'now' ? 'Live' : `${ageTxt} ago`;
+      }
+    } else if (isOffline) {
+      label = 'Offline';
+    }
+
+    onStatusChange?.({
+      label,
+      isWarning: Boolean(isOffline || isStale),
+      lastSyncAt: lastOnlineSyncAt,
+      stationCount: persistedRecords.size
+    });
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', () => {
+      lastFetchFailed = false;
+      emitStatus();
+      if (enabled) loadVisibleNetworks(true);
+    });
+    window.addEventListener('offline', () => {
+      emitStatus();
+    });
+  }
 
   function beginQuerySpin() {
     spinUntil = Math.max(spinUntil, Date.now() + MIN_SPIN_MS);
@@ -284,6 +429,7 @@ export function createMetarMapController(
     const cat = feature.get('category');
     const raw = feature.get('raw');
     const obsTime = feature.get('obsTimeUtc');
+    const savedAt = feature.get('savedAt') || lastOnlineSyncAt;
     const windDir = feature.get('windDirDeg');
     const windSpd = feature.get('windSpdKts');
     const windGust = feature.get('windGustKts');
@@ -296,6 +442,16 @@ export function createMetarMapController(
       windSummary = `${dirPart}/${windSpd}${gustPart}kt`;
     }
 
+    const isOfflineOrStale =
+      (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+      lastFetchFailed ||
+      (savedAt > 0 && Date.now() - savedAt > 20 * 60_000);
+    const savedAge = savedAt > 0 ? formatAgeCompact(savedAt) : '';
+    const staleNote =
+      isOfflineOrStale && savedAge
+        ? `<span class="metar-stale-tag">cached ${savedAge === 'now' ? '<1m' : `${savedAge} ago`}</span>`
+        : '';
+
     const canApplyWind = windSpd !== null && (windDir !== null || windSpd === 0);
 
     popupEl.className = `metar-popup ${isPinned ? 'is-pinned' : 'is-hover'}`;
@@ -305,6 +461,7 @@ export function createMetarMapController(
         <strong class="metar-icao">${escapeHtml(icao)}</strong>
         ${siteName ? `<span class="metar-meta">${escapeHtml(siteName)}</span>` : ''}
         ${obsTime ? `<span class="metar-meta">${escapeHtml(obsTime)}</span>` : ''}
+        ${staleNote}
         ${windSummary ? `<span class="metar-wind">${escapeHtml(windSummary)}</span>` : ''}
         ${isPinned ? '<button type="button" class="metar-close-btn" data-metar-close aria-label="Close">✕</button>' : ''}
       </div>
@@ -403,17 +560,25 @@ export function createMetarMapController(
   });
 
   async function fetchNetwork(netId) {
-    if (inFlightNetworks.has(netId)) return;
+    if (inFlightNetworks.has(netId)) return 0;
     inFlightNetworks.add(netId);
     beginQuerySpin();
+    let count = 0;
     try {
       const res = await fetch(
         `${IEM_CURRENTS_BASE}${encodeURIComponent(netId)}`,
         { cache: 'no-store' }
       );
-      if (!res.ok) return;
+      if (!res.ok) {
+        lastFetchFailed = true;
+        emitStatus();
+        return 0;
+      }
       const geojson = await res.json();
-      networkCacheTime.set(netId, Date.now());
+      const now = Date.now();
+      networkCacheTime.set(netId, now);
+      lastOnlineSyncAt = now;
+      lastFetchFailed = false;
 
       for (const feat of geojson.features || []) {
         const props = feat.properties || {};
@@ -425,20 +590,26 @@ export function createMetarMapController(
         if (!parsed) continue;
 
         const id = parsed.icao || String(props.station || '').toUpperCase();
-        const olFeat = new Feature({
-          geometry: new Point(fromLonLat([coords[0], coords[1]])),
-          ...parsed,
+        const rec = {
           icao: id,
-          siteName: props.name || ''
-        });
-        olFeat.setId(id);
-
-        const existing = metarSource.getFeatureById(id);
-        if (existing) metarSource.removeFeature(existing);
-        metarSource.addFeature(olFeat);
+          lon: coords[0],
+          lat: coords[1],
+          raw,
+          siteName: props.name || '',
+          savedAt: now
+        };
+        persistedRecords.set(id, rec);
+        if (upsertFeatureFromRecord(rec)) count++;
       }
+
+      if (count > 0) scheduleSaveMetarCache();
+      emitStatus();
+      return count;
     } catch (err) {
+      lastFetchFailed = true;
+      emitStatus();
       console.warn(`METAR network ${netId} load failed:`, err);
+      return 0;
     } finally {
       inFlightNetworks.delete(netId);
       checkStopQuerySpin();
@@ -447,6 +618,16 @@ export function createMetarMapController(
 
   async function loadVisibleNetworks(force = false) {
     if (!enabled) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      lastFetchFailed = true;
+      emitStatus();
+      if (force) {
+        beginQuerySpin();
+        checkStopQuerySpin();
+      }
+      return;
+    }
+
     const size = map.getSize();
     if (!size) return;
     const ext3857 = map.getView().calculateExtent(size);
@@ -468,6 +649,7 @@ export function createMetarMapController(
     if (force && toFetch.length === 0) {
       beginQuerySpin();
       checkStopQuerySpin();
+      emitStatus();
       return;
     }
 
@@ -484,6 +666,7 @@ export function createMetarMapController(
 
   document.addEventListener('visibilitychange', () => {
     if (enabled && document.visibilityState === 'visible') {
+      emitStatus();
       loadVisibleNetworks(false);
     }
   });
@@ -495,6 +678,10 @@ export function createMetarMapController(
       if (autoRefreshTimer) {
         clearInterval(autoRefreshTimer);
         autoRefreshTimer = null;
+      }
+      if (ageTickerTimer) {
+        clearInterval(ageTickerTimer);
+        ageTickerTimer = null;
       }
       if (spinStopTimer) {
         clearTimeout(spinStopTimer);
@@ -511,10 +698,23 @@ export function createMetarMapController(
       return { enabled: false };
     }
 
+    // Immediately restore any locally persisted stations (vital for offline reloads)
+    if (metarSource.getFeatures().length === 0 && persistedRecords.size > 0) {
+      for (const rec of persistedRecords.values()) {
+        upsertFeatureFromRecord(rec);
+      }
+    }
+    emitStatus();
+
     if (!autoRefreshTimer) {
       autoRefreshTimer = setInterval(() => {
         if (enabled) refresh();
       }, AUTO_REFRESH_MS);
+    }
+    if (!ageTickerTimer) {
+      ageTickerTimer = setInterval(() => {
+        if (enabled) emitStatus();
+      }, 30_000);
     }
 
     await loadVisibleNetworks(false);
@@ -528,10 +728,87 @@ export function createMetarMapController(
     checkStopQuerySpin();
   }
 
+  /**
+   * Prefetch and persist all METAR stations covering a route corridor for offline flight.
+   */
+  async function prefetchCorridorMetars(lonLatVertices) {
+    if (!Array.isArray(lonLatVertices) || lonLatVertices.length === 0) {
+      return { networksFetched: 0, stationsStored: 0 };
+    }
+    let minLon = Infinity;
+    let minLat = Infinity;
+    let maxLon = -Infinity;
+    let maxLat = -Infinity;
+    for (const [lon, lat] of lonLatVertices) {
+      if (lon < minLon) minLon = lon;
+      if (lat < minLat) minLat = lat;
+      if (lon > maxLon) maxLon = lon;
+      if (lat > maxLat) maxLat = lat;
+    }
+    const pad = 0.7;
+    const nets = findVisibleNetworks(
+      [minLon - pad, minLat - pad, maxLon + pad, maxLat + pad],
+      18
+    );
+    const counts = await Promise.all(nets.map((netId) => fetchNetwork(netId)));
+    return {
+      networksFetched: nets.length,
+      stationsStored: counts.reduce((acc, n) => acc + n, 0)
+    };
+  }
+
+  /**
+   * Return locally cached METAR observations along the route corridor (for offline briefing).
+   */
+  function getCachedCorridorMetars(lonLatVertices, marginDeg = 0.65) {
+    if (!Array.isArray(lonLatVertices) || lonLatVertices.length === 0) {
+      return { lastSyncAt: lastOnlineSyncAt, stations: [] };
+    }
+    let minLon = Infinity;
+    let minLat = Infinity;
+    let maxLon = -Infinity;
+    let maxLat = -Infinity;
+    for (const [lon, lat] of lonLatVertices) {
+      if (lon < minLon) minLon = lon;
+      if (lat < minLat) minLat = lat;
+      if (lon > maxLon) maxLon = lon;
+      if (lat > maxLat) maxLat = lat;
+    }
+
+    const [startLon, startLat] = lonLatVertices[0];
+    const matches = [];
+    for (const rec of persistedRecords.values()) {
+      if (
+        rec.lon >= minLon - marginDeg &&
+        rec.lon <= maxLon + marginDeg &&
+        rec.lat >= minLat - marginDeg &&
+        rec.lat <= maxLat + marginDeg
+      ) {
+        const parsed = parseMetarLine(rec.raw);
+        if (parsed) {
+          const distFromDep = Math.hypot(rec.lon - startLon, rec.lat - startLat);
+          matches.push({
+            ...parsed,
+            siteName: rec.siteName || '',
+            savedAt: rec.savedAt || lastOnlineSyncAt,
+            distFromDep
+          });
+        }
+      }
+    }
+
+    matches.sort((a, b) => a.distFromDep - b.distFromDep);
+    return { lastSyncAt: lastOnlineSyncAt, stations: matches };
+  }
+
   return {
     layer: metarLayer,
     setEnabled,
     refresh,
+    prefetchCorridorMetars,
+    getCachedCorridorMetars,
+    getLastSyncAt: () => lastOnlineSyncAt,
+    getCachedCount: () => persistedRecords.size,
     isEnabled: () => enabled,
     clearPopup: () => clearPopup(true)
   };

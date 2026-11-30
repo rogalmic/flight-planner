@@ -20,7 +20,7 @@ import {
   solveWindTriangle
 } from '../src/geodesy.js';
 import { IEM_ASOS_NETWORKS } from '../src/metar-networks.js';
-import { parseMetarLine } from '../src/metar.js';
+import { formatAgeCompact, parseMetarLine } from '../src/metar.js';
 import {
   collectCorridorTiles,
   resolveTileTemplateUrl
@@ -38,6 +38,11 @@ for (const fileName of ['index.html', 'flight.html', 'links.html']) {
   assert(!/<script[^>]+src=/i.test(html), `${fileName} must not contain external <script src=...>`);
   assert(!/<link[^>]+rel=['"]stylesheet['"]/i.test(html), `${fileName} must not contain external stylesheet links`);
   assert(/<meta\s+charset=['"]utf-8['"]/i.test(html), `${fileName} must declare UTF-8 charset`);
+  if (fileName !== 'links.html') {
+    assert(html.includes('id="lock_route_btn"'), `${fileName} must include lock_route_btn`);
+    assert(html.includes('id="leg_count_badge"'), `${fileName} must include leg_count_badge`);
+    assert(!html.includes('navlog_summary'), `${fileName} must not contain removed navlog_summary`);
+  }
 }
 
 // 2. Verify heading wrap-around [0..359] & spherical initial bearing
@@ -108,12 +113,42 @@ assert(gpxStr.includes('<rtept lat="51.832000" lon="16.523800">'));
 const kmlStr = exportRouteToKml(sampleRoute, 'EPLS-EPPO');
 assert(kmlStr.includes('16.523800,51.832000,0'));
 
-// 8. Verify Offline Corridor Tile Collector & Subdomain Expander
-const corridorTiles = collectCorridorTiles(sampleRoute, 6, 8);
-assert(corridorTiles.length > 0 && corridorTiles.length <= 200);
+// 8. Verify Offline Corridor + Terminal Tile Collector, Age Formatter & Service Worker
+const corridorTiles = collectCorridorTiles(sampleRoute, 6, 12);
+assert(corridorTiles.length > 0 && corridorTiles.length <= 320);
+assert(corridorTiles.some((t) => t.z === 11), 'Must include z=11 airfield terminal tiles');
+assert(corridorTiles.some((t) => t.z === 12), 'Must include z=12 airfield terminal tiles');
 assert.equal(
   resolveTileTemplateUrl('https://{a-c}.tile.osm.org/{z}/{x}/{y}.png', 7, 70, 42),
   'https://b.tile.osm.org/7/70/42.png'
 );
 
-console.log('✔ All standalone HTML, aviation math, WMM2025, format I/O, METAR, and offline tile checks passed.');
+assert.equal(formatAgeCompact(Date.now() - 20_000), 'now');
+assert.equal(formatAgeCompact(Date.now() - 15 * 60_000), '15m');
+assert.equal(formatAgeCompact(Date.now() - 95 * 60_000), '1h 35m');
+
+const swPath = path.join(rootDir, 'sw.js');
+assert(fs.existsSync(swPath), 'sw.js must exist in project root');
+const swCode = fs.readFileSync(swPath, 'utf8');
+assert(swCode.includes('ignoreSearch: true'), 'sw.js must ignore ?route= query strings when matching offline HTML');
+
+// 9. Verify PWA Manifest & App Icons
+const manifestPath = path.join(rootDir, 'manifest.webmanifest');
+assert(fs.existsSync(manifestPath), 'manifest.webmanifest must exist in project root');
+const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+assert.equal(manifest.display, 'standalone');
+assert(Array.isArray(manifest.icons) && manifest.icons.length >= 3);
+
+for (const iconFile of ['icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) {
+  const iconPath = path.join(rootDir, 'icons', iconFile);
+  assert(fs.existsSync(iconPath), `icons/${iconFile} must exist in project root`);
+  assert(fs.statSync(iconPath).size > 1000, `icons/${iconFile} must be a valid non-empty PNG`);
+}
+
+const builtFlightHtml = fs.readFileSync(path.join(rootDir, 'flight.html'), 'utf8');
+assert(
+  /<link\s+rel=['"]manifest['"]\s+href=['"]\.\/manifest\.webmanifest['"]/i.test(builtFlightHtml),
+  'flight.html must preserve external ./manifest.webmanifest link for browser PWA installability'
+);
+
+console.log('✔ All standalone HTML, aviation math, WMM2025, format I/O, METAR, offline tiles, and PWA checks passed.');

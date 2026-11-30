@@ -6,7 +6,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="VFR Planner">
   <title>✈ Aviation Quick Links — EPLS / EPPO</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Cpath fill='%2338bdf8' d='M27.6 4.4a1.5 1.5 0 0 0-1.6-.3L4.7 12.6a1.2 1.2 0 0 0 .1 2.3l8.4 2.7 2.7 8.4a1.2 1.2 0 0 0 2.3.1L26.7 6a1.5 1.5 0 0 0-.3-1.6Z'/%3E%3C/svg%3E">
   <style>
     :root {
@@ -218,7 +224,7 @@
       }
     }
   </style>
-  <script type="module">const i=document.getElementById("utc_clock"),u=/iPad|iPhone|iPod/.test(navigator.userAgent);document.querySelectorAll("[data-sms-phone]").forEach(o=>{const t=o.getAttribute("data-sms-phone"),s=encodeURIComponent(o.getAttribute("data-sms-body")||""),n=u?"&":"?";o.href=`sms:${t}${n}body=${s}`});function l(o){const t=new Date(Date.now()-o*3600*1e3);return{url:`https://globe.adsbexchange.com/?replay=${t.toISOString().slice(0,16).replace("T","-")}&lat=51.659&lon=16.766&zoom=9.0`,label:`${t.toISOString().slice(11,16)}Z`}}function a(){const o=new Date;i.textContent=`${o.toISOString().slice(11,19)} UTC`,document.querySelectorAll("[data-replay-hours]").forEach(t=>{const s=Number(t.getAttribute("data-replay-hours")),{url:n,label:e}=l(s);t.href=n;const r=t.querySelector("[data-replay-label]");r&&(r.textContent=`${e} (−${s}h)`)})}document.querySelectorAll("[data-replay-hours]").forEach(o=>{o.addEventListener("click",()=>{const t=Number(o.getAttribute("data-replay-hours"));o.href=l(t).url})});a();setInterval(a,1e3);</script>
+  <script type="module">const l=document.getElementById("utc_clock"),u=/iPad|iPhone|iPod/.test(navigator.userAgent);document.querySelectorAll("[data-sms-phone]").forEach(o=>{const t=o.getAttribute("data-sms-phone"),s=encodeURIComponent(o.getAttribute("data-sms-body")||""),n=u?"&":"?";o.href=`sms:${t}${n}body=${s}`});function a(o){const t=new Date(Date.now()-o*3600*1e3);return{url:`https://globe.adsbexchange.com/?replay=${t.toISOString().slice(0,16).replace("T","-")}&lat=51.659&lon=16.766&zoom=9.0`,label:`${t.toISOString().slice(11,16)}Z`}}function i(){const o=new Date;l.textContent=`${o.toISOString().slice(11,19)} UTC`,document.querySelectorAll("[data-replay-hours]").forEach(t=>{const s=Number(t.getAttribute("data-replay-hours")),{url:n,label:e}=a(s);t.href=n;const r=t.querySelector("[data-replay-label]");r&&(r.textContent=`${e} (−${s}h)`)})}document.querySelectorAll("[data-replay-hours]").forEach(o=>{o.addEventListener("click",()=>{const t=Number(o.getAttribute("data-replay-hours"));o.href=a(t).url})});i();setInterval(i,1e3);"serviceWorker"in navigator&&window.location.protocol==="https:"&&window.addEventListener("load",()=>{navigator.serviceWorker.register("./sw.js").catch(()=>{})});</script>
 </head>
 
 <body>

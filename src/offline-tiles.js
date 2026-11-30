@@ -2,9 +2,11 @@ import { greatCircleSegments } from './geodesy.js';
 
 const DB_NAME = 'vfr_planner_tiles_v1';
 const STORE_NAME = 'tiles';
-const MAX_CORRIDOR_TILES = 200;
+const MAX_CORRIDOR_TILES = 320;
+const MAX_TOTAL_CACHED_TILES = 1800;
 
 let dbPromise = null;
+let writesSincePrune = 0;
 const memoryFolderFiles = new Map(); // "z/x/y" -> File
 
 function openTileDb() {
@@ -57,6 +59,50 @@ export async function putCachedTileBlob(cacheKey, blob) {
       resolve(false);
     }
   });
+}
+
+async function pruneExcessTilesIfNeeded() {
+  const total = await countCachedTiles();
+  if (total <= MAX_TOTAL_CACHED_TILES) return;
+  const db = await openTileDb();
+  if (!db) return;
+  const toDelete = total - MAX_TOTAL_CACHED_TILES + 100;
+
+  await new Promise((resolve) => {
+    try {
+      let removed = 0;
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const cursorReq = tx.objectStore(STORE_NAME).openKeyCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (cursor && removed < toDelete) {
+          tx.objectStore(STORE_NAME).delete(cursor.key);
+          removed++;
+          cursor.continue();
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+/**
+ * Opportunistically save a viewed online tile so OSM (no-cache) and OFM (1h max-age)
+ * remain available offline throughout a multi-hour flight.
+ */
+export async function saveViewedTileBlob(cacheKey, blob) {
+  if (!blob || blob.size === 0) return;
+  const ok = await putCachedTileBlob(cacheKey, blob);
+  if (ok) {
+    writesSincePrune++;
+    if (writesSincePrune >= 60) {
+      writesSincePrune = 0;
+      pruneExcessTilesIfNeeded();
+    }
+  }
 }
 
 export async function countCachedTiles() {
@@ -112,7 +158,7 @@ export function getPickedTileCount() {
   return memoryFolderFiles.size;
 }
 
-// --- Slippy Tile Math & Route Corridor Prefetcher ---
+// --- Slippy Tile Math & Route Corridor + Airfield Terminal Prefetcher ---
 
 function lonLatToTileXY(lon, lat, z) {
   const n = 2 ** z;
@@ -144,13 +190,22 @@ export function resolveTileTemplateUrl(template, z, x, y) {
     .replace('{y}', String(y));
 }
 
-export function collectCorridorTiles(lonLatVertices, minZoom = 5, maxZoom = 10) {
+/**
+ * Collect corridor tiles (z = minZoom..min(10, maxZoom)) plus 3x3 terminal airfield rings
+ * (z = 11..12) around every route waypoint (departure, turnpoints, destination).
+ */
+export function collectCorridorTiles(
+  lonLatVertices,
+  minZoom = 5,
+  maxZoom = 12,
+  maxTiles = MAX_CORRIDOR_TILES
+) {
   const samplePts = [];
   if (lonLatVertices.length === 1) {
     samplePts.push(lonLatVertices[0]);
   } else {
     for (let i = 0; i < lonLatVertices.length - 1; i++) {
-      const segs = greatCircleSegments(lonLatVertices[i], lonLatVertices[i + 1], 32);
+      const segs = greatCircleSegments(lonLatVertices[i], lonLatVertices[i + 1], 36);
       for (const seg of segs) {
         for (const pt of seg) samplePts.push(pt);
       }
@@ -160,11 +215,9 @@ export function collectCorridorTiles(lonLatVertices, minZoom = 5, maxZoom = 10) 
   const seen = new Set();
   const tiles = [];
 
-  for (let z = minZoom; z <= maxZoom; z++) {
+  const pushHalo = (pts, z, pad) => {
     const n = 2 ** z;
-    // Include 1-tile neighbor halo at mid zooms for corridor width
-    const pad = z <= 8 ? 1 : 0;
-    for (const [lon, lat] of samplePts) {
+    for (const [lon, lat] of pts) {
       const [cx, cy] = lonLatToTileXY(lon, lat, z);
       for (let dx = -pad; dx <= pad; dx++) {
         for (let dy = -pad; dy <= pad; dy++) {
@@ -174,21 +227,37 @@ export function collectCorridorTiles(lonLatVertices, minZoom = 5, maxZoom = 10) 
           if (!seen.has(id)) {
             seen.add(id);
             tiles.push({ z, x, y });
-            if (tiles.length >= MAX_CORRIDOR_TILES) return tiles;
+            if (tiles.length >= maxTiles) return true;
           }
         }
       }
     }
+    return false;
+  };
+
+  // 1. En-route corridor (z = minZoom..10)
+  const corridorMaxZ = Math.min(10, maxZoom);
+  for (let z = minZoom; z <= corridorMaxZ; z++) {
+    const pad = z <= 8 ? 1 : 0;
+    if (pushHalo(samplePts, z, pad)) return tiles;
+  }
+
+  // 2. High-detail terminal rings (z = 11..12) around departure, turnpoints & destination
+  for (let z = Math.max(11, minZoom); z <= Math.min(12, maxZoom); z++) {
+    if (pushHalo(lonLatVertices, z, 1)) return tiles;
   }
 
   return tiles;
 }
 
 /**
- * Download and store route corridor tiles into IndexedDB for offline flight use.
+ * Download and store route corridor + terminal tiles (including fallback overview
+ * and OpenFlightMaps +Aero airspace overlay when active) into IndexedDB.
  */
 export async function cacheRouteCorridorTiles({
   preset,
+  includeAero = false,
+  aeroUrl = '',
   lonLatVertices,
   onProgress
 }) {
@@ -196,41 +265,71 @@ export async function cacheRouteCorridorTiles({
     throw new Error('Select an online map layer first to cache its tiles.');
   }
 
+  const jobs = [];
+
+  // 1. Overview fallback tiles (e.g. z=5..7 under OpenFlightMaps or FAA Sectional)
+  if (preset.fallbackUrl && (preset.minZoom ?? 0) > 5) {
+    const fbMaxZ = Math.min(7, (preset.minZoom ?? 7) - 1);
+    const fbTiles = collectCorridorTiles(lonLatVertices, 5, fbMaxZ, 60);
+    for (const t of fbTiles) {
+      jobs.push({
+        cacheKey: `fallback-${preset.id}/${t.z}/${t.x}/${t.y}`,
+        url: resolveTileTemplateUrl(preset.fallbackUrl, t.z, t.x, t.y)
+      });
+    }
+  }
+
+  // 2. Primary map corridor (z=min..10) + terminal airfield rings (z=11..12)
   const minZ = Math.max(5, preset.minZoom ?? 5);
-  const maxZ = Math.min(10, preset.maxZoom ?? 10);
-  const tiles = collectCorridorTiles(lonLatVertices, minZ, maxZ);
+  const maxZ = Math.min(12, preset.maxZoom ?? 12);
+  const baseTiles = collectCorridorTiles(lonLatVertices, minZ, maxZ, MAX_CORRIDOR_TILES);
+  for (const t of baseTiles) {
+    jobs.push({
+      cacheKey: `${preset.id}/${t.z}/${t.x}/${t.y}`,
+      url: resolveTileTemplateUrl(preset.url, t.z, t.x, t.y)
+    });
+  }
+
+  // 3. OpenFlightMaps +Aero VFR airspace layer (z=7..12) when active
+  if (includeAero && aeroUrl && aeroUrl.startsWith('http')) {
+    const aeroTiles = collectCorridorTiles(lonLatVertices, 7, 12, MAX_CORRIDOR_TILES);
+    for (const t of aeroTiles) {
+      jobs.push({
+        cacheKey: `ofm-aero/${t.z}/${t.x}/${t.y}`,
+        url: resolveTileTemplateUrl(aeroUrl, t.z, t.x, t.y)
+      });
+    }
+  }
 
   let completed = 0;
   let stored = 0;
-  onProgress?.(0, tiles.length);
+  onProgress?.(0, jobs.length);
 
   const concurrency = 4;
   let cursor = 0;
 
   async function worker() {
-    while (cursor < tiles.length) {
-      const item = tiles[cursor++];
-      const cacheKey = `${preset.id}/${item.z}/${item.x}/${item.y}`;
-      const existing = await getCachedTileBlob(cacheKey);
+    while (cursor < jobs.length) {
+      const job = jobs[cursor++];
+      const existing = await getCachedTileBlob(job.cacheKey);
       if (existing) {
         stored++;
       } else {
-        const url = resolveTileTemplateUrl(preset.url, item.z, item.x, item.y);
         try {
-          const res = await fetch(url);
+          const res = await fetch(job.url);
           if (res.ok) {
             const blob = await res.blob();
-            if (await putCachedTileBlob(cacheKey, blob)) stored++;
+            if (await putCachedTileBlob(job.cacheKey, blob)) stored++;
           }
         } catch {
           // skip failed tile
         }
       }
       completed++;
-      onProgress?.(completed, tiles.length);
+      onProgress?.(completed, jobs.length);
     }
   }
 
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
-  return { requested: tiles.length, stored };
+  return { requested: jobs.length, stored };
 }

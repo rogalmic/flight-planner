@@ -2,7 +2,11 @@ import TileState from 'ol/TileState.js';
 import TileLayer from 'ol/layer/Tile.js';
 import XYZ from 'ol/source/XYZ.js';
 
-import { getCachedTileBlob, getPickedTileFile } from './offline-tiles.js';
+import {
+  getCachedTileBlob,
+  getPickedTileFile,
+  saveViewedTileBlob
+} from './offline-tiles.js';
 
 const AUTHOR_ATTR = '&copy; <a href="https://github.com/rogalmic/flight-planner" target="_blank" rel="noopener">Michal R.</a>';
 const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
@@ -206,33 +210,70 @@ export function resolveMapCatalog(searchParams, isFileProtocol) {
   return { catalog, initialMapId: preferredInitialId };
 }
 
-function buildOfflineAwareTileLoader(preset) {
+function assignBlobToTileImage(img, blob) {
+  const objUrl = URL.createObjectURL(blob);
+  const cleanup = () => URL.revokeObjectURL(objUrl);
+  img.addEventListener('load', cleanup, { once: true });
+  img.addEventListener('error', cleanup, { once: true });
+  img.src = objUrl;
+}
+
+function buildOfflineAwareTileLoader(cacheNamespace, { isPickedFolder = false } = {}) {
   return (imageTile, src) => {
     const img = imageTile.getImage();
     const [z, x, y] = imageTile.getTileCoord();
 
-    if (preset.isPickedFolder) {
+    if (isPickedFolder) {
       const file = getPickedTileFile(z, x, y);
       if (file) {
-        const objUrl = URL.createObjectURL(file);
-        img.onload = () => URL.revokeObjectURL(objUrl);
-        img.onerror = () => URL.revokeObjectURL(objUrl);
-        img.src = objUrl;
+        assignBlobToTileImage(img, file);
       } else {
         imageTile.setState(TileState.EMPTY);
       }
       return;
     }
 
-    const cacheKey = `${preset.id}/${z}/${x}/${y}`;
-    getCachedTileBlob(cacheKey).then((blob) => {
-      if (blob) {
-        const objUrl = URL.createObjectURL(blob);
-        img.onload = () => URL.revokeObjectURL(objUrl);
-        img.onerror = () => URL.revokeObjectURL(objUrl);
-        img.src = objUrl;
-      } else {
+    const cacheKey = `${cacheNamespace}/${z}/${x}/${y}`;
+    getCachedTileBlob(cacheKey).then(async (cachedBlob) => {
+      if (cachedBlob) {
+        assignBlobToTileImage(img, cachedBlob);
+        return;
+      }
+
+      if (!src.startsWith('http')) {
         img.src = src;
+        return;
+      }
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        imageTile.setState(TileState.ERROR);
+        return;
+      }
+
+      try {
+        const res = await fetch(src);
+        if (res.ok) {
+          const blob = await res.blob();
+          if (blob.size > 0) {
+            assignBlobToTileImage(img, blob);
+            saveViewedTileBlob(cacheKey, blob);
+            return;
+          }
+          imageTile.setState(TileState.EMPTY);
+          return;
+        }
+        if (res.status === 204 || res.status === 404) {
+          imageTile.setState(TileState.EMPTY);
+          return;
+        }
+        imageTile.setState(TileState.ERROR);
+      } catch {
+        // Fallback for custom non-CORS tile servers when online
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+          img.src = src;
+        } else {
+          imageTile.setState(TileState.ERROR);
+        }
       }
     });
   };
@@ -264,6 +305,7 @@ export function createMapLayerController() {
     maxZoom: 12,
     wrapX: true,
     crossOrigin: null,
+    tileLoadFunction: buildOfflineAwareTileLoader('ofm-aero'),
     attributions: [
       'Airspace &copy; <a href="https://www.openflightmaps.org/" target="_blank" rel="noopener">openflightmaps</a>'
     ]
@@ -283,7 +325,14 @@ export function createMapLayerController() {
     activePreset = preset;
 
     if (preset.fallbackUrl) {
-      fallbackSource.setUrl(preset.fallbackUrl);
+      const recreatedFallback = new XYZ({
+        url: preset.fallbackUrl,
+        maxZoom: 19,
+        wrapX: true,
+        crossOrigin: null,
+        tileLoadFunction: buildOfflineAwareTileLoader(`fallback-${preset.id}`)
+      });
+      fallbackLayer.setSource(recreatedFallback);
       fallbackLayer.setVisible(true);
     } else {
       fallbackLayer.setVisible(false);
@@ -296,7 +345,9 @@ export function createMapLayerController() {
       wrapX: true,
       crossOrigin: null,
       attributions: preset.attributions,
-      tileLoadFunction: buildOfflineAwareTileLoader(preset)
+      tileLoadFunction: buildOfflineAwareTileLoader(preset.id, {
+        isPickedFolder: Boolean(preset.isPickedFolder)
+      })
     });
     primaryLayer.setSource(recreatedSource);
     primaryLayer.setMinZoom(preset.minZoom ? preset.minZoom - 0.5 : 0);

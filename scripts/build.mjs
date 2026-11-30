@@ -7,6 +7,7 @@ import { viteSingleFile } from 'vite-plugin-singlefile';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
 const srcDir = path.join(repoRoot, 'src');
+const publicDir = path.join(repoRoot, 'public');
 const distDir = path.join(repoRoot, 'dist');
 
 async function buildSingleHtml(entryHtmlName, emptyOutDir) {
@@ -14,7 +15,7 @@ async function buildSingleHtml(entryHtmlName, emptyOutDir) {
     configFile: false,
     root: srcDir,
     base: './',
-    publicDir: false,
+    publicDir,
     plugins: [
       viteSingleFile({
         removeViteModuleLoader: true
@@ -48,3 +49,26 @@ async function buildSingleHtml(entryHtmlName, emptyOutDir) {
 await fs.mkdir(distDir, { recursive: true });
 await buildSingleHtml('flight.html', true);
 await buildSingleHtml('links.html', false);
+
+// Copy Service Worker & PWA static assets to repo root for GitHub Pages hosting
+const swSrc = path.join(srcDir, 'sw.js');
+await fs.copyFile(swSrc, path.join(distDir, 'sw.js'));
+await fs.copyFile(swSrc, path.join(repoRoot, 'sw.js'));
+const swStat = await fs.stat(path.join(repoRoot, 'sw.js'));
+console.log(`✔ Service worker sw.js -> ${(swStat.size / 1024).toFixed(1)} KB`);
+
+await fs.copyFile(
+  path.join(publicDir, 'manifest.webmanifest'),
+  path.join(repoRoot, 'manifest.webmanifest')
+);
+
+const rootIconsDir = path.join(repoRoot, 'icons');
+await fs.mkdir(rootIconsDir, { recursive: true });
+const iconFiles = await fs.readdir(path.join(publicDir, 'icons'));
+for (const iconName of iconFiles) {
+  await fs.copyFile(
+    path.join(publicDir, 'icons', iconName),
+    path.join(rootIconsDir, iconName)
+  );
+}
+console.log(`✔ PWA manifest.webmanifest + ${iconFiles.length} icons synced to root`);

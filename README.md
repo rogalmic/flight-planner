@@ -24,10 +24,11 @@ Click below to try online:
   * **Live METAR Map Overlay (`⛅ METARs`):** Plots color-coded Flight Category dots (**VFR**, **MVFR**, **IFR**, **LIFR**) from Iowa State University's Public Domain IEM feed, auto-updating every **10 minutes**. Hover or tap any station to inspect the raw METAR and apply its wind in 1 click
   * **Forecast Winds Aloft (`☁` in Wind):** Optional 1-click query (Open-Meteo, CORS-enabled, no API key) showing winds at Surface, `~2,500 ft (925 hPa)`, `~5,000 ft (850 hPa)`, and `~10,000 ft (700 hPa)`
   * **NOAA Route Briefings (`METAR` / `TAF`):** Opens official AviationWeather.gov text reports along a 45 NM route corridor
-  * **Continuous Live GPS Tracking & Cockpit Night Mode:** Auto-updating `watchPosition` GPS beacon + accuracy circle + Screen Wake Lock, plus a **`🌙`** low-glare map tile dimmer
-* **Verified Open Map Sources & Offline Support (No API Keys Required):**
-  * **OpenStreetMap**, **OpenFlightMaps VFR — Europe (Live AIRAC, `z=7–12`)**, **`+ Aero` Airspace Overlay**, **OpenTopoMap**, **Esri World Imagery**, **Esri World Topographic**, **CyclOSM**, **CARTO Voyager**, **CARTO Dark Matter**, and **FAA VFR Sectional (US, `z=8–12`)**
-  * **3 Offline Map Modes:** Browser **IndexedDB** route-corridor tile caching (`Offline → Cache Active Route Tiles`), **Local `{z}/{x}/{y}` Folder Picker** from device storage, and classic `./tiles/{z}/{x}/{y}.png` alongside `flight.html`
+  * **Continuous Live GPS, Route Lock & Cockpit Night Mode:** Auto-updating `watchPosition` GPS beacon + accuracy circle + Screen Wake Lock, a **Route Lock** padlock button to prevent accidental touch edits in turbulence, and a **`🌙`** low-glare map tile dimmer
+* **Installable Cockpit PWA & Offline Flight Support (No API Keys Required):**
+  * **Installable PWA:** Install directly to iOS/Android Home Screen (`Add to Home Screen` or `Offline → 📲 Install App`) for full-screen standalone cockpit view, Service Worker offline reload protection (`sw.js`), and persistent storage protection
+  * **Open Map Sources:** **OpenStreetMap**, **OpenFlightMaps VFR — Europe (Live AIRAC, `z=7–12`)**, **`+ Aero` Airspace Overlay**, **OpenTopoMap**, **Esri World Imagery**, **Esri World Topographic**, **CyclOSM**, **CARTO Voyager**, **CARTO Dark Matter**, and **FAA VFR Sectional (US, `z=8–12`)**
+  * **3 Offline Modes:** 1-click **Offline Pre-Flight Pack** (`Offline → Prepare Route for Offline` caches corridor + `z11–12` airfield tiles including `+ Aero` airspace, corridor METARs with staleness badges, and 48h winds aloft), **Local `{z}/{x}/{y}` Folder Picker**, and classic `./tiles/{z}/{x}/{y}.png` alongside `flight.html`
 
 ## Reference
 

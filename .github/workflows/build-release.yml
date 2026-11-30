@@ -39,6 +39,9 @@ jobs:
             index.html
             flight.html
             links.html
+            sw.js
+            manifest.webmanifest
+            icons/
 
       - name: Package offline tile bundle (on tag or manual dispatch)
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'

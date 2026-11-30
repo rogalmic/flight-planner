@@ -162,38 +162,87 @@ export function computeMagneticDeclination(lonDeg, latDeg, altKm = 0.3, date = n
   return Math.atan2(Y, X) * RAD_TO_DEG;
 }
 
-/**
- * Fetch current/hourly forecast winds aloft at [lon, lat] from Open-Meteo (free, CORS: *, no API key).
- */
-export async function fetchAloftWinds(lon, lat) {
-  const params = new URLSearchParams({
-    latitude: lat.toFixed(4),
-    longitude: lon.toFixed(4),
-    current: 'wind_speed_10m,wind_direction_10m,wind_gusts_10m',
-    hourly:
-      'wind_speed_925hPa,wind_direction_925hPa,wind_speed_850hPa,wind_direction_850hPa,wind_speed_700hPa,wind_direction_700hPa',
-    wind_speed_unit: 'kn',
-    forecast_days: '1',
-    timezone: 'UTC'
-  });
+const STORAGE_WINDS_CACHE_KEY = 'vfr_planner_winds_cache_v1';
+const MAX_CACHED_WIND_POINTS = 6;
 
-  const res = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json();
+function loadWindsCache() {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(STORAGE_WINDS_CACHE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
-  // Pick hourly slot closest to current UTC hour
+function saveWindsCacheEntry(entry) {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const list = loadWindsCache().filter(
+      (item) =>
+        Math.abs(item.lon - entry.lon) > 0.08 ||
+        Math.abs(item.lat - entry.lat) > 0.08
+    );
+    list.unshift(entry);
+    localStorage.setItem(
+      STORAGE_WINDS_CACHE_KEY,
+      JSON.stringify(list.slice(0, MAX_CACHED_WIND_POINTS))
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function findNearestCachedWindEntry(lon, lat, maxDistKm = 350) {
+  const list = loadWindsCache();
+  const cosLat = Math.cos((lat * Math.PI) / 180);
+  let best = null;
+  let bestDistKm = Infinity;
+  for (const item of list) {
+    if (!item?.hourly?.time?.length) continue;
+    const dxKm = (item.lon - lon) * cosLat * 111.32;
+    const dyKm = (item.lat - lat) * 111.32;
+    const distKm = Math.hypot(dxKm, dyKm);
+    if (distKm <= maxDistKm && distKm < bestDistKm) {
+      bestDistKm = distKm;
+      best = item;
+    }
+  }
+  return best;
+}
+
+function extractLevelsFromForecastData(data) {
+  const times = data.hourly?.time || [];
   const nowUtcHour = new Date().toISOString().slice(0, 13) + ':00';
-  let idx = (data.hourly?.time || []).indexOf(nowUtcHour);
+  let idx = times.indexOf(nowUtcHour);
+  if (idx < 0) {
+    // Pick closest hourly timestamp
+    const nowMs = Date.now();
+    let bestDiff = Infinity;
+    times.forEach((t, i) => {
+      const diff = Math.abs(Date.parse(`${t}Z`) - nowMs);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        idx = i;
+      }
+    });
+  }
   if (idx < 0) idx = 0;
+
+  const sfcDir =
+    data.hourly?.wind_direction_10m?.[idx] ?? data.current?.wind_direction_10m ?? 0;
+  const sfcSpd =
+    data.hourly?.wind_speed_10m?.[idx] ?? data.current?.wind_speed_10m ?? 0;
+  const sfcGust =
+    data.hourly?.wind_gusts_10m?.[idx] ?? data.current?.wind_gusts_10m ?? null;
 
   const levels = [
     {
       label: 'Surface (10 m AGL)',
-      dirDeg: Math.round(data.current?.wind_direction_10m ?? 0),
-      spdKts: Math.round(data.current?.wind_speed_10m ?? 0),
-      gustKts: data.current?.wind_gusts_10m
-        ? Math.round(data.current.wind_gusts_10m)
-        : null
+      dirDeg: Math.round(sfcDir),
+      spdKts: Math.round(sfcSpd),
+      gustKts: sfcGust ? Math.round(sfcGust) : null
     },
     {
       label: '~2,500 ft MSL (925 hPa)',
@@ -216,7 +265,53 @@ export async function fetchAloftWinds(lon, lat) {
   ];
 
   return {
-    utcHour: data.hourly?.time?.[idx] ? `${data.hourly.time[idx].slice(11, 16)}Z` : 'Now',
+    utcHour: times[idx] ? `${times[idx].slice(11, 16)}Z` : 'Now',
     levels
   };
+}
+
+/**
+ * Fetch current/hourly forecast winds aloft at [lon, lat] from Open-Meteo (free, CORS: *, no API key),
+ * persisting the multi-hour forecast profile locally for offline in-flight fallback.
+ */
+export async function fetchAloftWinds(lon, lat) {
+  const params = new URLSearchParams({
+    latitude: lat.toFixed(4),
+    longitude: lon.toFixed(4),
+    current: 'wind_speed_10m,wind_direction_10m,wind_gusts_10m',
+    hourly:
+      'wind_speed_10m,wind_direction_10m,wind_gusts_10m,wind_speed_925hPa,wind_direction_925hPa,wind_speed_850hPa,wind_direction_850hPa,wind_speed_700hPa,wind_direction_700hPa',
+    wind_speed_unit: 'kn',
+    forecast_days: '2',
+    timezone: 'UTC'
+  });
+
+  try {
+    const res = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const fetchedAt = Date.now();
+    saveWindsCacheEntry({
+      lon: Number(lon.toFixed(3)),
+      lat: Number(lat.toFixed(3)),
+      fetchedAt,
+      current: data.current,
+      hourly: data.hourly
+    });
+    return {
+      ...extractLevelsFromForecastData(data),
+      fromCache: false,
+      fetchedAt
+    };
+  } catch (err) {
+    const cached = findNearestCachedWindEntry(lon, lat);
+    if (cached) {
+      return {
+        ...extractLevelsFromForecastData(cached),
+        fromCache: true,
+        fetchedAt: cached.fetchedAt
+      };
+    }
+    throw err;
+  }
 }

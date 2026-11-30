@@ -288,6 +288,36 @@
     white-space: nowrap;
   }
 
+  .leg-count-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(217, 70, 239, 0.16);
+    border: 1px solid rgba(217, 70, 239, 0.38);
+    color: #f5d0fe;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .leg-count-badge[hidden] {
+    display: none;
+  }
+
+  .leg-count-badge svg {
+    width: 13px;
+    height: 13px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.1;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
   .log-chevron {
     font-size: 11px;
     color: var(--text-secondary);
@@ -615,6 +645,25 @@
     color: #fca5a5;
   }
 
+  .fab-btn-lock .icon-locked {
+    display: none;
+  }
+
+  .fab-btn-lock[aria-pressed="true"] {
+    background: rgba(245, 158, 11, 0.22);
+    border-color: var(--accent-amber);
+    color: #fbbf24;
+    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.24), var(--shadow-hud);
+  }
+
+  .fab-btn-lock[aria-pressed="true"] .icon-unlocked {
+    display: none;
+  }
+
+  .fab-btn-lock[aria-pressed="true"] .icon-locked {
+    display: block;
+  }
+
   /* Navigation Log Panel */
   .navlog-panel {
     width: min(670px, calc(100vw - 64px));
@@ -646,9 +695,9 @@
 
   .navlog-title-wrap {
     display: flex;
-    align-items: baseline;
-    gap: 10px;
+    align-items: center;
     min-width: 0;
+    flex: 1 1 auto;
   }
 
   .navlog-title {
@@ -658,13 +707,8 @@
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--text-secondary);
-  }
-
-  .navlog-summary {
-    font-family: var(--font-mono);
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--accent-cyan);
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
@@ -672,6 +716,7 @@
     display: flex;
     align-items: center;
     gap: 5px;
+    flex-shrink: 0;
   }
 
   .mini-btn {
@@ -977,6 +1022,32 @@
     color: var(--accent-cyan);
     margin-left: auto;
   }
+
+  .offline-wx-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    max-height: min(52dvh, 420px);
+    overflow-y: auto;
+  }
+
+  .offline-wx-item {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 8px 11px;
+    border-radius: var(--radius-sm);
+    background: rgba(30, 41, 59, 0.9);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .offline-wx-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
 }
 
 @layer overlays {
@@ -1066,6 +1137,17 @@
   .metar-meta {
     color: var(--text-muted);
     font-size: 11.5px;
+  }
+
+  .metar-stale-tag {
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.2);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    color: #fde68a;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
   }
 
   .metar-wind {
@@ -1180,6 +1262,28 @@
 
   .dot-lifr {
     background: #e879f9;
+  }
+
+  .metar-status-badge {
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    color: var(--accent-cyan);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .metar-status-badge[hidden] {
+    display: none;
+  }
+
+  .metar-status-badge.is-warning {
+    background: rgba(245, 158, 11, 0.22);
+    border-color: rgba(245, 158, 11, 0.55);
+    color: #fde68a;
   }
 
   .legend-refresh {
@@ -1343,6 +1447,10 @@
       max-height: 70dvh;
     }
 
+    .map-fab-stack {
+      top: 44%;
+    }
+
     .fab-btn {
       width: 38px;
       height: 38px;
@@ -1418,8 +1526,7 @@
 
     .leg-from,
     .leg-to,
-    .mag-pill,
-    .navlog-summary {
+    .mag-pill {
       color: black;
     }
   }

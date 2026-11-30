@@ -9,7 +9,7 @@ const tilesRoot = path.resolve(__dirname, 'tiles');
 export default defineConfig({
   root: 'src',
   base: './',
-  publicDir: false,
+  publicDir: path.resolve(__dirname, 'public'),
   server: {
     open: '/flight.html',
     fs: {

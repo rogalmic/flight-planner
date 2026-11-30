@@ -46,8 +46,13 @@ import {
   initialBearingDeg,
   solveWindTriangle
 } from './geodesy.js';
-import { BUILTIN_MAPS, createMapLayerController, resolveMapCatalog } from './maps.js';
-import { createMetarMapController } from './metar.js';
+import {
+  BUILTIN_MAPS,
+  OFM_AERO_URL,
+  createMapLayerController,
+  resolveMapCatalog
+} from './maps.js';
+import { createMetarMapController, formatAgeCompact } from './metar.js';
 import {
   cacheRouteCorridorTiles,
   clearCachedTiles,
@@ -79,6 +84,8 @@ const el = {
   dropOverlay: document.getElementById('drop_overlay'),
   brandSummary: document.getElementById('brand_summary'),
   routeBadge: document.getElementById('route_badge'),
+  legCountBadge: document.getElementById('leg_count_badge'),
+  legCountVal: document.getElementById('leg_count_val'),
   logChevron: document.getElementById('log_chevron'),
   mobileParamsBtn: document.getElementById('mobile_params_btn'),
   controlsDrawer: document.getElementById('controls_drawer'),
@@ -93,6 +100,7 @@ const el = {
   metarMapToggle: document.getElementById('metar_map_toggle'),
   nightToggle: document.getElementById('night_toggle'),
   metarLegend: document.getElementById('metar_legend'),
+  metarStatusBadge: document.getElementById('metar_status_badge'),
   metarRefreshBtn: document.getElementById('metar_refresh_btn'),
   historySelect: document.getElementById('history'),
   renamePlanBtn: document.getElementById('rename_plan_btn'),
@@ -109,6 +117,7 @@ const el = {
   zoomInBtn: document.getElementById('zoom_in_btn'),
   zoomOutBtn: document.getElementById('zoom_out_btn'),
   locateBtn: document.getElementById('locate_btn'),
+  lockRouteBtn: document.getElementById('lock_route_btn'),
   fitRouteBtn: document.getElementById('fit_route_btn'),
   reverseRouteBtn: document.getElementById('reverse_route_btn'),
   clearRouteBtn: document.getElementById('clear_route_btn'),
@@ -118,7 +127,6 @@ const el = {
   cancelDrawBtn: document.getElementById('cancel_draw_btn'),
   navlogPanel: document.getElementById('navlog_panel'),
   navlogTitle: document.getElementById('navlog_title'),
-  navlogSummary: document.getElementById('navlog_summary'),
   copyCsvBtn: document.getElementById('copy_csv_btn'),
   saveCsvPanelBtn: document.getElementById('save_csv_panel_btn'),
   saveGpxPanelBtn: document.getElementById('save_gpx_panel_btn'),
@@ -146,11 +154,16 @@ const el = {
   windLevelsList: document.getElementById('wind_levels_list'),
   offlineDialog: document.getElementById('offline_dialog'),
   cacheCorridorBtn: document.getElementById('cache_corridor_btn'),
+  installPwaBtn: document.getElementById('install_pwa_btn'),
   clearTileCacheBtn: document.getElementById('clear_tile_cache_btn'),
   offlineCacheStatus: document.getElementById('offline_cache_status'),
+  pwaStatusNote: document.getElementById('pwa_status_note'),
   localFolderInput: document.getElementById('local_folder_input'),
   pickFolderBtn: document.getElementById('pick_folder_btn'),
   folderStatus: document.getElementById('folder_status'),
+  offlineWxDialog: document.getElementById('offline_wx_dialog'),
+  offlineWxBanner: document.getElementById('offline_wx_banner'),
+  offlineWxList: document.getElementById('offline_wx_list'),
   adsbDialog: document.getElementById('adsb_dialog'),
   adsbForm: document.getElementById('adsb_form'),
   icaoInput: document.getElementById('icao_input'),
@@ -162,6 +175,7 @@ let activePlanIndex = savedPlans.length > 0 ? 0 : -1;
 let currentGeometry = null;
 let currentCsvText = '';
 let isDrawing = false;
+let isRouteLocked = false;
 let uniqueVertexCount = 0;
 let geomChangeKey = null;
 
@@ -520,6 +534,15 @@ const metarController = createMetarMapController(map, {
   onQueryingChange: (spinning) => {
     el.metarRefreshBtn.classList.toggle('is-spinning', spinning);
   },
+  onStatusChange: ({ label, isWarning }) => {
+    if (label) {
+      el.metarStatusBadge.textContent = label;
+      el.metarStatusBadge.classList.toggle('is-warning', Boolean(isWarning));
+      el.metarStatusBadge.hidden = false;
+    } else {
+      el.metarStatusBadge.hidden = true;
+    }
+  },
   onApplyWind: applyWindValues
 });
 map.getLayers().insertAt(mapController.layers.length, metarController.layer);
@@ -545,7 +568,7 @@ map.addOverlay(measureTooltip);
 
 if (canHover) {
   map.on('pointermove', (evt) => {
-    if (evt.dragging) {
+    if (evt.dragging || isRouteLocked) {
       helpTooltipElement.className = 'ol-tooltip ol-tooltip-help ol-tooltip-hidden';
       return;
     }
@@ -598,6 +621,7 @@ function syncCurrentPlanSettings() {
 function loadPlanOntoMap(planIdx, shouldFit = false) {
   const plan = savedPlans[planIdx];
   if (!plan) return;
+  setRouteLocked(false);
   activePlanIndex = planIdx;
   highlightSource.clear();
   routeSource.clear();
@@ -840,8 +864,8 @@ function calculateRoute() {
     el.routeBadge.textContent = isDrawing
       ? 'Point 1 set · Tap next'
       : 'Tap map to plan';
+    el.legCountBadge.hidden = true;
     el.logChevron.hidden = true;
-    el.navlogSummary.textContent = `0 ${distUnit} · 0 min`;
     measureTooltipElement.className = 'ol-tooltip ol-tooltip-hidden';
     syncActionButtons();
     syncBrowserUrlState();
@@ -964,14 +988,17 @@ function calculateRoute() {
 
   el.windWarning.hidden = !hasImpossibleLeg;
 
+  const legCount = coords3857.length - 1;
   const humanTime = formatDurationHuman(finalMinutes);
   const summaryText = `${totalLength} ${distUnit} · ${humanTime}`;
   el.routeBadge.textContent = summaryText;
-  el.navlogSummary.textContent = `${coords3857.length - 1} leg${coords3857.length - 1 === 1 ? '' : 's'} · ${summaryText}`;
+  el.legCountVal.textContent = String(legCount);
+  el.legCountBadge.title = `${legCount} route leg${legCount === 1 ? '' : 's'}`;
+  el.legCountBadge.hidden = false;
 
   const tfootRow = document.createElement('tr');
   tfootRow.innerHTML = `
-    <td colspan="2">Total (${coords3857.length - 1} leg${coords3857.length - 1 === 1 ? '' : 's'})</td>
+    <td colspan="2">Total (${legCount} leg${legCount === 1 ? '' : 's'})</td>
     <td class="num">${totalLength} ${distUnit}</td>
     <td colspan="4"></td>
     <td class="num">${humanTime}</td>
@@ -1017,11 +1044,40 @@ function closeMobileControlsDrawer() {
   el.mobileParamsBtn.setAttribute('aria-expanded', 'false');
 }
 
+function setRouteLocked(locked) {
+  const uniqueCount = currentGeometry
+    ? dedupConsecutiveCoords(currentGeometry.getCoordinates()).length
+    : 0;
+  const canLock = Boolean(uniqueCount >= 2 && !isDrawing);
+  isRouteLocked = Boolean(locked && canLock);
+
+  el.lockRouteBtn.setAttribute('aria-pressed', String(isRouteLocked));
+  el.lockRouteBtn.title = isRouteLocked
+    ? 'Route locked (tap to unlock editing)'
+    : 'Lock route to prevent accidental edits';
+
+  drawInteraction.setActive(!isRouteLocked);
+  modifyInteraction.setActive(!isRouteLocked);
+
+  if (isRouteLocked) {
+    helpTooltipElement.className = 'ol-tooltip ol-tooltip-help ol-tooltip-hidden';
+  }
+  syncActionButtons();
+}
+
 function syncActionButtons() {
   const uniqueCount = currentGeometry
     ? dedupConsecutiveCoords(currentGeometry.getCoordinates()).length
     : 0;
   const hasValidRoute = Boolean(uniqueCount >= 2 && !isDrawing);
+
+  if (!hasValidRoute && isRouteLocked) {
+    isRouteLocked = false;
+    el.lockRouteBtn.setAttribute('aria-pressed', 'false');
+    el.lockRouteBtn.title = 'Lock route to prevent accidental edits';
+    drawInteraction.setActive(true);
+    modifyInteraction.setActive(true);
+  }
 
   el.pathWeather.disabled = !hasValidRoute;
   el.pathForecast.disabled = !hasValidRoute;
@@ -1031,10 +1087,17 @@ function syncActionButtons() {
   el.exportKmlBtn.disabled = !hasValidRoute;
   el.exportGeojsonBtn.disabled = !hasValidRoute;
   el.renamePlanBtn.disabled = !(activePlanIndex >= 0 && savedPlans[activePlanIndex]);
+  el.deletePlanBtn.disabled =
+    isRouteLocked || !(activePlanIndex >= 0 && savedPlans[activePlanIndex]);
+  el.triggerImportBtn.disabled = isRouteLocked;
+  if (savedPlans.length > 0) {
+    el.historySelect.disabled = isRouteLocked;
+  }
 
+  el.lockRouteBtn.disabled = !hasValidRoute;
   el.fitRouteBtn.disabled = !hasValidRoute;
-  el.reverseRouteBtn.disabled = !hasValidRoute;
-  el.clearRouteBtn.disabled = !hasValidRoute;
+  el.reverseRouteBtn.disabled = !hasValidRoute || isRouteLocked;
+  el.clearRouteBtn.disabled = !hasValidRoute || isRouteLocked;
 
   if (isDrawing) {
     el.drawToolbar.hidden = false;
@@ -1372,7 +1435,7 @@ function refreshHistorySelect(selectedIndex = 0) {
     return;
   }
 
-  el.historySelect.disabled = false;
+  el.historySelect.disabled = isRouteLocked;
   const isMetric = el.logUnits.value === 'metric';
   const unitFactor = isMetric ? 1 : KM_PER_NM;
   const distUnit = isMetric ? 'km' : 'nm';
@@ -1508,7 +1571,7 @@ el.planForm.addEventListener('submit', (evt) => {
 });
 
 el.deletePlanBtn.addEventListener('click', () => {
-  if (activePlanIndex < 0 || !savedPlans[activePlanIndex]) return;
+  if (isRouteLocked || activePlanIndex < 0 || !savedPlans[activePlanIndex]) return;
   savedPlans.splice(activePlanIndex, 1);
   saveNamedPlans(savedPlans);
   el.planDialog.close();
@@ -1535,8 +1598,13 @@ el.aloftWindBtn.addEventListener('click', async () => {
   el.windDialog.showModal();
 
   try {
-    const { utcHour, levels } = await fetchAloftWinds(lon, lat);
-    el.windDialogDesc.textContent = `Forecast winds at ${formatCoordHuman([lon, lat])} (${utcHour}):`;
+    const { utcHour, levels, fromCache, fetchedAt } = await fetchAloftWinds(lon, lat);
+    if (fromCache) {
+      const age = formatAgeCompact(fetchedAt);
+      el.windDialogDesc.textContent = `⚠ Offline cached forecast (saved ${age === 'now' ? '<1m' : `${age} ago`}) · Valid ${utcHour} near ${formatCoordHuman([lon, lat])}:`;
+    } else {
+      el.windDialogDesc.textContent = `Forecast winds at ${formatCoordHuman([lon, lat])} (${utcHour}):`;
+    }
     for (const lvl of levels) {
       const row = document.createElement('div');
       row.className = 'wind-level-row';
@@ -1621,7 +1689,7 @@ function downloadGeoJson() {
 }
 
 async function importRouteFromFile(file) {
-  if (!file) return;
+  if (!file || isRouteLocked) return;
   try {
     const text = await file.text();
     const { name, coordsLonLat } = parseImportedRouteText(file.name, text);
@@ -1635,7 +1703,9 @@ async function importRouteFromFile(file) {
 }
 
 el.ioBtn.addEventListener('click', () => {
-  el.importStatus.textContent = '';
+  el.importStatus.textContent = isRouteLocked
+    ? 'Route is locked — unlock first to import a new file.'
+    : '';
   el.ioDialog.showModal();
 });
 
@@ -1656,14 +1726,14 @@ el.importFileInput.addEventListener('change', () => {
 // Drag & Drop GPX / KML / GeoJSON directly onto window
 let dragDepth = 0;
 window.addEventListener('dragenter', (evt) => {
-  if (evt.dataTransfer?.types?.includes('Files')) {
+  if (!isRouteLocked && evt.dataTransfer?.types?.includes('Files')) {
     evt.preventDefault();
     dragDepth++;
     el.dropOverlay.hidden = false;
   }
 });
 window.addEventListener('dragover', (evt) => {
-  if (evt.dataTransfer?.types?.includes('Files')) {
+  if (!isRouteLocked && evt.dataTransfer?.types?.includes('Files')) {
     evt.preventDefault();
   }
 });
@@ -1675,6 +1745,7 @@ window.addEventListener('drop', (evt) => {
   evt.preventDefault();
   dragDepth = 0;
   el.dropOverlay.hidden = true;
+  if (isRouteLocked) return;
   const file = evt.dataTransfer?.files?.[0];
   if (file) importRouteFromFile(file);
 });
@@ -1713,34 +1784,121 @@ el.shareBtn.addEventListener('click', async () => {
   }
 });
 
-// Offline Map Cache & Local Folder Picker Dialog
+// Offline Pre-Flight Pack, PWA Install & Persistent Storage
+let deferredInstallPrompt = null;
+
+function isStandalonePwa() {
+  return Boolean(
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true
+  );
+}
+
+async function requestPersistentStorage() {
+  try {
+    if (navigator.storage?.persist) {
+      return await navigator.storage.persist();
+    }
+  } catch {
+    // ignore storage permission restriction
+  }
+  return false;
+}
+
+async function updatePwaStatusUi() {
+  if (isStandalonePwa()) {
+    el.installPwaBtn.hidden = true;
+    const persisted = await navigator.storage?.persisted?.().catch(() => false);
+    el.pwaStatusNote.textContent = persisted
+      ? '✓ Running as installed cockpit app · Offline storage protected'
+      : '✓ Running as installed cockpit app (full-screen mode)';
+    el.pwaStatusNote.hidden = false;
+    return;
+  }
+
+  el.installPwaBtn.hidden = !deferredInstallPrompt;
+  const isIosSafari =
+    /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+  if (isIosSafari && !isFileProtocol) {
+    el.pwaStatusNote.textContent =
+      'Tip: Tap Share → Add to Home Screen for full-screen cockpit mode & stronger cache retention.';
+    el.pwaStatusNote.hidden = false;
+  } else {
+    el.pwaStatusNote.hidden = true;
+  }
+}
+
+window.addEventListener('beforeinstallprompt', (evt) => {
+  evt.preventDefault();
+  deferredInstallPrompt = evt;
+  updatePwaStatusUi();
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  requestPersistentStorage();
+  updatePwaStatusUi();
+});
+
+el.installPwaBtn.addEventListener('click', async () => {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice.catch(() => {});
+  deferredInstallPrompt = null;
+  updatePwaStatusUi();
+});
+
+if (isStandalonePwa()) {
+  requestPersistentStorage();
+}
+
 async function refreshOfflineCacheCount() {
   const count = await countCachedTiles();
-  el.offlineCacheStatus.textContent = `Cached tiles stored in browser: ${count}`;
+  const wxCount = metarController.getCachedCount();
+  const syncAt = metarController.getLastSyncAt();
+  const wxPart =
+    wxCount > 0
+      ? ` · Cached METARs: ${wxCount}${syncAt ? ` (${formatAgeCompact(syncAt) === 'now' ? 'fresh' : `${formatAgeCompact(syncAt)} old`})` : ''}`
+      : '';
+  el.offlineCacheStatus.textContent = `Cached tiles in browser: ${count}${wxPart}`;
 }
 
 el.offlineBtn.addEventListener('click', () => {
   refreshOfflineCacheCount();
+  updatePwaStatusUi();
   el.offlineDialog.showModal();
 });
 
 el.cacheCorridorBtn.addEventListener('click', async () => {
   const verts = getActiveLonLatVertices();
-  const targetPts =
-    verts.length >= 2 ? verts : [getReferenceMidpointLonLat()];
+  const midPt = getReferenceMidpointLonLat();
+  const targetPts = verts.length >= 2 ? verts : [midPt];
   const preset = mapController.getActivePreset();
+  const includeAero = mapController.isAeroEffective();
 
   el.cacheCorridorBtn.disabled = true;
+  requestPersistentStorage();
   try {
     const res = await cacheRouteCorridorTiles({
       preset,
+      includeAero,
+      aeroUrl: OFM_AERO_URL,
       lonLatVertices: targetPts,
       onProgress: (done, total) => {
-        el.offlineCacheStatus.textContent = `Caching ${preset.label}: ${done} / ${total} tiles…`;
+        el.offlineCacheStatus.textContent = `1/2 Caching ${preset.label}${includeAero ? ' + Aero' : ''} (z6–12): ${done} / ${total} tiles…`;
       }
     });
+
+    el.offlineCacheStatus.textContent = '2/2 Caching corridor METARs & 48h winds aloft…';
+    const [wxRes, windOk] = await Promise.all([
+      metarController.prefetchCorridorMetars(targetPts).catch(() => ({ stationsStored: 0 })),
+      fetchAloftWinds(midPt[0], midPt[1]).then(() => true).catch(() => false)
+    ]);
+
     const totalNow = await countCachedTiles();
-    el.offlineCacheStatus.textContent = `Cached ${res.stored} route tiles (Total stored: ${totalNow})`;
+    const aeroNote = includeAero ? ' (+Aero)' : '';
+    const windNote = windOk ? ' · Winds ✓' : '';
+    el.offlineCacheStatus.textContent = `Flight-ready: ${res.stored} tiles${aeroNote} · ${wxRes.stationsStored} METARs${windNote} (Total tiles: ${totalNow})`;
   } catch (err) {
     el.offlineCacheStatus.textContent = err.message;
   } finally {
@@ -1842,11 +2000,17 @@ el.zoomOutBtn.addEventListener('click', () => {
 
 el.locateBtn.addEventListener('click', toggleGpsTracking);
 
+el.lockRouteBtn.addEventListener('click', () => {
+  if (el.lockRouteBtn.disabled) return;
+  setRouteLocked(!isRouteLocked);
+});
+
 el.fitRouteBtn.addEventListener('click', () => {
   if (currentGeometry) fitGeometryWithHudPadding(currentGeometry, 11);
 });
 
 el.reverseRouteBtn.addEventListener('click', () => {
+  if (isRouteLocked) return;
   const feat = routeSource.getFeatures()[0];
   if (!feat) return;
   const reversed = feat.getGeometry().getCoordinates().slice().reverse();
@@ -1858,6 +2022,7 @@ el.reverseRouteBtn.addEventListener('click', () => {
 });
 
 el.clearRouteBtn.addEventListener('click', () => {
+  if (isRouteLocked) return;
   highlightSource.clear();
   routeSource.clear();
   currentGeometry = null;
@@ -1879,10 +2044,82 @@ el.copyCsvBtn.addEventListener('click', async () => {
   }
 });
 
-// METAR & TAF via NOAA AviationWeather.gov Data API
+// METAR & TAF via NOAA AviationWeather.gov Data API (with offline cached METAR fallback)
+function renderOfflineRouteWeatherDialog(kind, lonLatVertices) {
+  const { lastSyncAt, stations } = metarController.getCachedCorridorMetars(lonLatVertices);
+  const ageStr = lastSyncAt ? formatAgeCompact(lastSyncAt) : '';
+  const ageLabel = ageStr ? (ageStr === 'now' ? '<1m ago' : `${ageStr} ago`) : 'never synced';
+
+  if (kind === 'taf') {
+    el.offlineWxBanner.textContent = `⚠ Offline mode — AviationWeather.gov TAFs require internet before takeoff. Showing cached corridor METARs below (last synced ${ageLabel}).`;
+  } else {
+    el.offlineWxBanner.textContent = `⚠ Offline mode — showing ${stations.length} cached corridor METAR station${stations.length === 1 ? '' : 's'} (last synced ${ageLabel}).`;
+  }
+
+  el.offlineWxList.innerHTML = '';
+  if (stations.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'status-note';
+    empty.textContent =
+      'No cached METARs along this route yet. Connect to internet before flight and tap Offline → Prepare Route for Offline.';
+    el.offlineWxList.appendChild(empty);
+  } else {
+    for (const st of stations) {
+      const card = document.createElement('div');
+      card.className = 'offline-wx-item';
+
+      const head = document.createElement('div');
+      head.className = 'offline-wx-head';
+
+      const catBadge = document.createElement('span');
+      catBadge.className = `metar-cat-badge metar-cat-${st.category.toLowerCase()}`;
+      catBadge.textContent = st.category;
+      head.appendChild(catBadge);
+
+      const icaoEl = document.createElement('strong');
+      icaoEl.className = 'metar-icao';
+      icaoEl.textContent = st.icao;
+      head.appendChild(icaoEl);
+
+      if (st.siteName) {
+        const nameEl = document.createElement('span');
+        nameEl.className = 'metar-meta';
+        nameEl.textContent = st.siteName;
+        head.appendChild(nameEl);
+      }
+
+      if (st.windSpdKts !== null && (st.windDirDeg !== null || st.windSpdKts === 0)) {
+        const useBtn = document.createElement('button');
+        useBtn.type = 'button';
+        useBtn.className = 'mini-btn mini-btn-accent';
+        useBtn.style.marginLeft = 'auto';
+        useBtn.textContent = `Use Wind (${st.windDirDeg ?? 0}°/${st.windSpdKts}kt)`;
+        useBtn.addEventListener('click', () => {
+          applyWindValues(st.windDirDeg ?? 0, st.windSpdKts ?? 0);
+          el.offlineWxDialog.close();
+        });
+        head.appendChild(useBtn);
+      }
+
+      const rawEl = document.createElement('div');
+      rawEl.className = 'metar-raw-line';
+      rawEl.textContent = st.raw;
+
+      card.append(head, rawEl);
+      el.offlineWxList.appendChild(card);
+    }
+  }
+
+  el.offlineWxDialog.showModal();
+}
+
 function openRouteWeather(kind) {
   const lonLatVertices = getActiveLonLatVertices();
   if (lonLatVertices.length < 2) return;
+  if (navigator.onLine === false) {
+    renderOfflineRouteWeatherDialog(kind, lonLatVertices);
+    return;
+  }
   const bbox = computeRouteBboxString(lonLatVertices, 45);
   const url =
     kind === 'metar'
@@ -1930,6 +2167,7 @@ document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
   el.planDialog,
   el.windDialog,
   el.offlineDialog,
+  el.offlineWxDialog,
   el.adsbDialog,
   el.helpDialog
 ].forEach((dlg) => {
@@ -1965,4 +2203,15 @@ if (urlRouteCoords && urlRouteCoords.length >= 2) {
   loadPlanOntoMap(0, false);
 } else {
   calculateRoute();
+}
+
+// Register lightweight Service Worker on HTTPS (GitHub Pages) so background tab reloads work offline
+if (
+  'serviceWorker' in navigator &&
+  !import.meta.env.DEV &&
+  window.location.protocol === 'https:'
+) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
 }
