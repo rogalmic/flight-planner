@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "description": "VFR Flight Planner — standalone single-file HTML flight planning & navigation log tool",
-  "main": "flight.html",
+  "main": "index.html",
   "scripts": {
     "dev": "vite",
     "build": "node ./scripts/build.mjs",

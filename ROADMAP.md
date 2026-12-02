@@ -2,7 +2,7 @@
 
 ## Completed Modernization Milestones
 
-- [x] **True Single-File HTML Build (`Vite + vite-plugin-singlefile` + `ol` `10.11.0`)** compiling modular `src/` into standalone root `flight.html` and `links.html` (works directly on GitHub Pages and `file:///`)
+- [x] **True Single-File HTML Build (`Vite + vite-plugin-singlefile` + `ol` `10.11.0`)** compiling modular `src/` into standalone root `index.html` and `links.html` (works directly on GitHub Pages and `file:///`)
 - [x] **Core Navigation & Bug Fixes** (`<meta charset="utf-8">`, fixed `FROM`/`TO` leg coordinates, spherical great-circle bearings & antimeridian wrapping, `000°–359°` heading normalization, unified `1.852 km/nm` speed math, retired NOAA ADDS URLs migrated to AWC Data API)
 - [x] **Responsive Mobile, Touch & Ultrawide UI** (`100dvh`, safe-area insets, CSS `@layer`, collapsible mobile Options drawer & NavLog bottom sheet, guaranteed-visible bottom scale bar, right-side `3 + 3` SVG button stack, `@media print` kneeboard layout)
 - [x] **Verified Open Map Catalog + `+ Aero` Overlay** (OpenStreetMap, OpenFlightMaps live AIRAC `z=7–12`, OpenTopoMap, Esri Imagery & Topo, CyclOSM, CARTO Voyager & Dark, US FAA VFR Sectional)

@@ -37,7 +37,6 @@ jobs:
           name: flight-planner-standalone-html
           path: |
             index.html
-            flight.html
             links.html
             sw.js
             manifest.webmanifest
@@ -54,7 +53,7 @@ jobs:
             --delay 25 \
             --yes \
             --max-retries 5
-          zip -r flight-planner.zip index.html flight.html links.html ./tiles/ LICENSE
+          zip -r flight-planner.zip index.html links.html ./tiles/ LICENSE
 
       - name: Publish GitHub Release (on tag)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -62,6 +61,5 @@ jobs:
         with:
           files: |
             index.html
-            flight.html
             links.html
             flight-planner.zip

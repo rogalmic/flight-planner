@@ -53,16 +53,10 @@ async function buildSingleHtml(entryHtmlName, emptyOutDir) {
   await fs.copyFile(builtFile, rootDest);
   const stat = await fs.stat(rootDest);
   console.log(`✔ Standalone ${entryHtmlName} -> ${(stat.size / 1024).toFixed(1)} KB`);
-
-  if (entryHtmlName === 'flight.html') {
-    await fs.copyFile(builtFile, path.join(distDir, 'index.html'));
-    await fs.copyFile(builtFile, path.join(repoRoot, 'index.html'));
-    console.log(`✔ Standalone index.html -> ${(stat.size / 1024).toFixed(1)} KB`);
-  }
 }
 
 await fs.mkdir(distDir, { recursive: true });
-await buildSingleHtml('flight.html', true);
+await buildSingleHtml('index.html', true);
 await buildSingleHtml('links.html', false);
 
 // Copy Service Worker & PWA static assets to dist/ and repo root

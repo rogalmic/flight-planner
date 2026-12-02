@@ -11,7 +11,7 @@ export default defineConfig({
   base: './',
   publicDir: path.resolve(__dirname, 'public'),
   server: {
-    open: '/flight.html',
+    open: '/',
     fs: {
       allow: ['..']
     }

@@ -155,6 +155,10 @@ export function resolveMapCatalog(searchParams, isFileProtocol) {
 
   const paramRemote = searchParams.getAll('remote_tile_url').filter((u) => u.trim() !== '');
   const paramLocal = searchParams.getAll('local_tile_url').filter((u) => u.trim() !== '');
+  const hasUrlMapOverride =
+    paramRemote.length > 0 ||
+    paramLocal.length > 0 ||
+    searchParams.has('local_tile_url');
 
   let preferredInitialId = isFileProtocol ? 'local-default' : 'osm';
   let firstRemoteMatchedId = null;
@@ -208,7 +212,7 @@ export function resolveMapCatalog(searchParams, isFileProtocol) {
     preferredInitialId = firstRemoteMatchedId || firstLocalMatchedId || 'osm';
   }
 
-  return { catalog, initialMapId: preferredInitialId };
+  return { catalog, initialMapId: preferredInitialId, hasUrlMapOverride };
 }
 
 function assignBlobToTileImage(img, blob) {

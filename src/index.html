@@ -113,10 +113,10 @@
         </div>
 
         <div class="controls-group controls-actions" role="group" aria-label="Weather, import/export, offline, and tools">
-          <button type="button" id="path_weather" class="hud-btn" disabled title="Open current METAR observations along route (AviationWeather.gov)">
+          <button type="button" id="path_weather" class="hud-btn" disabled title="Corridor METAR observations along route (works offline when cached)">
             METAR
           </button>
-          <button type="button" id="path_forecast" class="hud-btn" disabled title="Open current TAF forecasts along route (AviationWeather.gov)">
+          <button type="button" id="path_forecast" class="hud-btn" disabled title="24h route weather forecast &amp; NOAA TAFs (works offline when cached)">
             TAF
           </button>
           <button type="button" id="io_btn" class="hud-btn" title="Import or export route (CSV, GPX, KML, GeoJSON)">
@@ -171,7 +171,7 @@
       </div>
     </div>
 
-    <!-- Right-Edge Compact Button Stack: [Zoom In, Zoom Out, Live GPS Track] + Gap + [Lock Route, Show Full Route, Reverse, Clear] -->
+    <!-- Right-Edge Compact Button Stack: [Zoom In, Zoom Out, Live GPS Track, G-Load Audio] + Gap + [Lock Route, Show Full Route, Reverse, Clear] -->
     <div class="map-fab-stack" role="toolbar" aria-label="Map and route quick actions">
       <button type="button" id="zoom_in_btn" class="fab-btn" title="Zoom in" aria-label="Zoom in">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
@@ -181,6 +181,10 @@
       </button>
       <button type="button" id="locate_btn" class="fab-btn" aria-pressed="false" title="Toggle live GPS position tracking" aria-label="Toggle live GPS position tracking">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></svg>
+      </button>
+      <button type="button" id="gmeter_btn" class="fab-btn fab-btn-gmeter" aria-pressed="false" title="Toggle flight instruments &amp; audible G-tone" aria-label="Toggle flight instruments and audible G-tone">
+        <svg class="gmeter-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 16.5a8 8 0 1 1 15 0" /><path d="M12 13.5l3.8-4.2" /><circle cx="12" cy="13.5" r="1.6" fill="currentColor" stroke="none" /><path d="M8.5 19h7" /></svg>
+        <span id="gmeter_readout" class="gmeter-readout" hidden><span id="gmeter_val">--</span><small>G</small></span>
       </button>
 
       <div class="fab-gap" aria-hidden="true"></div>
@@ -200,6 +204,74 @@
       </button>
     </div>
 
+    <!-- Discreet Expandable Backup Flight Instruments Strip -->
+    <section id="instruments_panel" class="instruments-panel" hidden aria-label="Backup Flight Instruments">
+      <div class="inst-header">
+        <div class="inst-title-group">
+          <span class="inst-title">Instruments</span>
+          <span id="inst_cal_badge" class="inst-cal-badge">Auto</span>
+        </div>
+        <div class="inst-actions">
+          <button type="button" id="inst_level_btn" class="mini-btn mini-btn-accent" title="1-click calibration: tap once during straight-and-level 1G flight to zero pitch, bank, and ball">⊕ Level</button>
+          <button type="button" id="inst_audio_btn" class="mini-btn" aria-pressed="true" title="Mute or unmute audible G-load frequency tone">🔊 G-Tone</button>
+          <button type="button" id="inst_min_btn" class="mini-btn" title="Minimize strip (keep live G readout &amp; audio on side button)" aria-label="Minimize instruments">–</button>
+          <button type="button" id="inst_off_btn" class="mini-btn" title="Turn off instruments and sensors" aria-label="Turn off instruments">✕</button>
+        </div>
+      </div>
+
+      <div class="inst-grid">
+        <!-- 1. Turn Rate & Slip/Skid Inclinometer Ball -->
+        <div class="inst-cell" title="Gyro Turn Rate (±3°/s standard rate ticks) &amp; Slip/Skid Ball">
+          <div class="inst-label-row">
+            <span>TURN / SLIP</span>
+            <strong id="inst_turn_val">0.0°/s</strong>
+          </div>
+          <div class="turn-gauge" aria-hidden="true">
+            <span class="turn-tick turn-tick-l" title="Standard Rate Left (-3°/s)">L</span>
+            <div class="turn-track">
+              <div id="inst_turn_bar" class="turn-bar"></div>
+            </div>
+            <span class="turn-tick turn-tick-r" title="Standard Rate Right (+3°/s)">R</span>
+          </div>
+          <div class="slip-tube" aria-hidden="true">
+            <span class="slip-cage"></span>
+            <span id="inst_slip_ball" class="slip-ball"></span>
+          </div>
+        </div>
+
+        <!-- 2. Relative Pitch & Bank Attitude -->
+        <div class="inst-cell" title="Relative Pitch &amp; Bank (tap ⊕ Level in cruise to zero mounting angle)">
+          <div class="inst-label-row">
+            <span>ATTITUDE</span>
+            <strong id="inst_att_val">P 0° · B 0°</strong>
+          </div>
+          <div class="att-window" aria-hidden="true">
+            <div id="inst_att_horizon" class="att-horizon"></div>
+            <div class="att-wings"></div>
+          </div>
+        </div>
+
+        <!-- 3. G-Load & Peak Recall -->
+        <div class="inst-cell" title="Total proper acceleration (orientation-independent)">
+          <div class="inst-label-row">
+            <span>G-LOAD</span>
+            <span id="inst_g_peaks" class="inst-sub">— / —</span>
+          </div>
+          <div id="inst_g_big" class="inst-big-val">-- G</div>
+        </div>
+
+        <!-- 4. GPS Altitude, VSI & Track/Compass -->
+        <div id="inst_gps_cell" class="inst-cell inst-cell-gps" title="GPS MSL Altitude, smoothed Vertical Speed, and Track / Magnetic Heading">
+          <div class="inst-label-row">
+            <span id="inst_hdg_label">GPS ALT</span>
+            <strong id="inst_hdg_val">—</strong>
+          </div>
+          <div id="inst_alt_val" class="inst-mid-val">Tap GPS</div>
+          <div id="inst_vsi_val" class="inst-sub">VSI —</div>
+        </div>
+      </div>
+    </section>
+
     <!-- Navigation Log Panel (Docked Side Card on Desktop/Wide, Bottom Sheet on Mobile) -->
     <section id="navlog_panel" class="navlog-panel" hidden aria-label="Navigation Log">
       <div class="navlog-header">
@@ -207,7 +279,6 @@
           <h2 id="navlog_title" class="navlog-title">Navigation Log</h2>
         </div>
         <div class="navlog-header-actions">
-          <button type="button" id="copy_csv_btn" class="mini-btn" title="Copy CSV to clipboard">Copy CSV</button>
           <button type="button" id="save_csv_panel_btn" class="mini-btn mini-btn-accent" title="Download CSV">CSV</button>
           <button type="button" id="save_gpx_panel_btn" class="mini-btn mini-btn-accent" title="Download GPX route for EFB / GPS">GPX</button>
           <button type="button" id="expand_sheet_btn" class="mini-btn mobile-only-btn" title="Expand or compact bottom sheet">↕</button>
@@ -313,7 +384,7 @@
       </div>
       <div class="modal-section">
         <h3>1. Prepare Active Route for Offline Flight</h3>
-        <p class="modal-desc">Downloads sharp mobile-ready corridor tiles (<code>z6–12</code>) + high-DPI airfield detail (<code>z13–14</code>, including <strong>+ Aero</strong> airspace when active), corridor METAR stations, and 48h forecast winds aloft into local device storage.</p>
+        <p class="modal-desc">Downloads sharp mobile-ready corridor tiles (<code>z6–12</code>) + high-DPI airfield detail (<code>z13–14</code>, including <strong>+ Aero</strong> airspace when active), 45 NM corridor METARs, and multi-point 48h route weather &amp; winds aloft forecasts into local device storage.</p>
         <div class="modal-actions" style="justify-content: flex-start;">
           <button type="button" id="cache_corridor_btn" class="hud-btn hud-btn-primary">Prepare Route for Offline</button>
           <button type="button" id="install_pwa_btn" class="hud-btn hud-btn-tonal" hidden>📲 Install App</button>
@@ -334,16 +405,21 @@
     </div>
   </dialog>
 
-  <!-- Offline Cached Corridor Weather Briefing Dialog -->
+  <!-- Route Weather & Offline Briefing Dialog (METARs + 48h Forecast) -->
   <dialog id="offline_wx_dialog" class="modal-dialog" aria-labelledby="offline_wx_title">
     <div class="modal-card modal-card-wide">
       <div class="modal-header">
-        <h2 id="offline_wx_title">⛅ Offline Route Weather Cache</h2>
+        <h2 id="offline_wx_title">⛅ Route Weather Briefing</h2>
+        <div class="wx-tab-group" role="tablist" aria-label="Weather briefing view">
+          <button type="button" id="wx_tab_metar" class="mini-btn mini-btn-accent" role="tab" aria-selected="true">METARs</button>
+          <button type="button" id="wx_tab_taf" class="mini-btn" role="tab" aria-selected="false">24h Forecast</button>
+        </div>
         <button type="button" class="mini-btn" data-close-dialog aria-label="Close">✕</button>
       </div>
-      <p id="offline_wx_banner" class="legal-disclaimer">Offline mode — showing last cached corridor observations.</p>
+      <p id="offline_wx_banner" class="legal-disclaimer">Checking route corridor weather…</p>
       <div id="offline_wx_list" class="offline-wx-list"></div>
       <div class="modal-actions">
+        <button type="button" id="wx_open_noaa_btn" class="hud-btn hud-btn-tonal" style="margin-right: auto;">Open Official NOAA Text ↗</button>
         <button type="button" class="hud-btn hud-btn-primary" data-close-dialog>Close</button>
       </div>
     </div>
@@ -390,8 +466,8 @@
           <ul>
             <li><strong>Auto Declination (WMM2025):</strong> <code>Decl → Auto</code> computes offline magnetic variation automatically for your route midpoint.</li>
             <li><strong>Aloft Winds &amp; Live METARs:</strong> Tap <strong>☁</strong> in Wind for forecast winds aloft, or toggle <strong>⛅ METARs</strong> for live station dots.</li>
-            <li><strong>Cockpit Night Mode:</strong> Toggle <strong>🌙</strong> to dim bright daytime map tiles.</li>
-            <li><strong>Offline Pre-Flight Pack:</strong> Use <strong>Offline → Prepare Route for Offline</strong> before takeoff to cache corridor + airfield tiles (including <strong>+ Aero</strong>), METARs, and 48h winds aloft—or open a local <code>{z}/{x}/{y}</code> folder.</li>
+            <li><strong>Cockpit Instruments &amp; 1-Click Level:</strong> Tap the <strong>gauge icon</strong> below GPS for backup Turn Rate, Slip/Skid Ball, G-Meter + audible G-tone, and GPS Alt/VSI. Tap <strong>⊕ Level</strong> once in straight-and-level flight to zero any mount angle.</li>
+            <li><strong>Offline Pre-Flight Pack:</strong> Use <strong>Offline → Prepare Route for Offline</strong> before takeoff to cache corridor + airfield tiles (including <strong>+ Aero</strong>), 45 NM corridor METARs, and 48h route forecasts—or open a local <code>{z}/{x}/{y}</code> folder.</li>
           </ul>
         </div>
       </div>

@@ -18,7 +18,7 @@ import VectorSource from 'ol/source/Vector.js';
 import { getLength } from 'ol/sphere.js';
 import CircleStyle from 'ol/style/Circle.js';
 import Fill from 'ol/style/Fill.js';
-import RegularShape from 'ol/style/RegularShape.js';
+import Icon from 'ol/style/Icon.js';
 import Stroke from 'ol/style/Stroke.js';
 import Style from 'ol/style/Style.js';
 import Text from 'ol/style/Text.js';
@@ -46,6 +46,7 @@ import {
   initialBearingDeg,
   solveWindTriangle
 } from './geodesy.js';
+import { createInstrumentsController } from './instruments.js';
 import {
   BUILTIN_MAPS,
   OFM_AERO_URL,
@@ -59,7 +60,12 @@ import {
   countCachedTiles,
   indexPickedTileFiles
 } from './offline-tiles.js';
-import { computeMagneticDeclination, fetchAloftWinds } from './wmm.js';
+import {
+  computeMagneticDeclination,
+  fetchAloftWinds,
+  getRouteForecastBriefing,
+  prefetchRouteForecasts
+} from './wmm.js';
 
 const STORAGE_PREFS_KEY = 'vfr_planner_prefs_v1';
 const STORAGE_ICAO_KEY = 'icaoCode';
@@ -117,6 +123,27 @@ const el = {
   zoomInBtn: document.getElementById('zoom_in_btn'),
   zoomOutBtn: document.getElementById('zoom_out_btn'),
   locateBtn: document.getElementById('locate_btn'),
+  gmeterBtn: document.getElementById('gmeter_btn'),
+  gmeterReadout: document.getElementById('gmeter_readout'),
+  gmeterVal: document.getElementById('gmeter_val'),
+  instrumentsPanel: document.getElementById('instruments_panel'),
+  instCalBadge: document.getElementById('inst_cal_badge'),
+  instLevelBtn: document.getElementById('inst_level_btn'),
+  instAudioBtn: document.getElementById('inst_audio_btn'),
+  instMinBtn: document.getElementById('inst_min_btn'),
+  instOffBtn: document.getElementById('inst_off_btn'),
+  instTurnVal: document.getElementById('inst_turn_val'),
+  instTurnBar: document.getElementById('inst_turn_bar'),
+  instSlipBall: document.getElementById('inst_slip_ball'),
+  instAttVal: document.getElementById('inst_att_val'),
+  instAttHorizon: document.getElementById('inst_att_horizon'),
+  instGPeaks: document.getElementById('inst_g_peaks'),
+  instGBig: document.getElementById('inst_g_big'),
+  instGpsCell: document.getElementById('inst_gps_cell'),
+  instHdgLabel: document.getElementById('inst_hdg_label'),
+  instHdgVal: document.getElementById('inst_hdg_val'),
+  instAltVal: document.getElementById('inst_alt_val'),
+  instVsiVal: document.getElementById('inst_vsi_val'),
   lockRouteBtn: document.getElementById('lock_route_btn'),
   fitRouteBtn: document.getElementById('fit_route_btn'),
   reverseRouteBtn: document.getElementById('reverse_route_btn'),
@@ -127,7 +154,6 @@ const el = {
   cancelDrawBtn: document.getElementById('cancel_draw_btn'),
   navlogPanel: document.getElementById('navlog_panel'),
   navlogTitle: document.getElementById('navlog_title'),
-  copyCsvBtn: document.getElementById('copy_csv_btn'),
   saveCsvPanelBtn: document.getElementById('save_csv_panel_btn'),
   saveGpxPanelBtn: document.getElementById('save_gpx_panel_btn'),
   expandSheetBtn: document.getElementById('expand_sheet_btn'),
@@ -162,6 +188,10 @@ const el = {
   pickFolderBtn: document.getElementById('pick_folder_btn'),
   folderStatus: document.getElementById('folder_status'),
   offlineWxDialog: document.getElementById('offline_wx_dialog'),
+  offlineWxTitle: document.getElementById('offline_wx_title'),
+  wxTabMetar: document.getElementById('wx_tab_metar'),
+  wxTabTaf: document.getElementById('wx_tab_taf'),
+  wxOpenNoaaBtn: document.getElementById('wx_open_noaa_btn'),
   offlineWxBanner: document.getElementById('offline_wx_banner'),
   offlineWxList: document.getElementById('offline_wx_list'),
   adsbDialog: document.getElementById('adsb_dialog'),
@@ -192,6 +222,10 @@ function loadPrefs() {
 
 function savePrefs() {
   try {
+    const mapId =
+      el.tileSource.value && el.tileSource.value !== 'picked-folder'
+        ? el.tileSource.value
+        : undefined;
     localStorage.setItem(
       STORAGE_PREFS_KEY,
       JSON.stringify({
@@ -200,9 +234,11 @@ function savePrefs() {
         windSpdIndex: el.windSpeed.selectedIndex,
         declValue: el.magneticDeclination.value,
         units: el.logUnits.value,
+        mapId,
         aeroOverlay: el.aeroToggle.getAttribute('aria-pressed') === 'true',
         metarOverlay: el.metarMapToggle.getAttribute('aria-pressed') === 'true',
-        nightMap: el.nightToggle.getAttribute('aria-pressed') === 'true'
+        nightMap: el.nightToggle.getAttribute('aria-pressed') === 'true',
+        instAudio: instrumentsController.isAudioEnabled()
       })
     );
   } catch {
@@ -415,10 +451,11 @@ const activeDrawStyle = (feature) => {
 // --- Map Setup ---
 
 const mapController = createMapLayerController();
-const { catalog: mapCatalog, initialMapId } = resolveMapCatalog(
-  searchParams,
-  isFileProtocol
-);
+const {
+  catalog: mapCatalog,
+  initialMapId,
+  hasUrlMapOverride
+} = resolveMapCatalog(searchParams, isFileProtocol);
 
 const routeSource = new VectorSource();
 const routeLayer = new VectorLayer({
@@ -444,6 +481,25 @@ const highlightLayer = new VectorLayer({
 });
 
 // Live GPS Position & Accuracy Layer
+function createPlaneIconSrc(fillHex) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path fill="${fillHex}" stroke="#ffffff" stroke-width="2" stroke-linejoin="round" d="M16 2c1.3 0 2 1.6 2 3.5v6l11 5v2.6l-11-2.8-.4 8.2 4.9 3v1.8L16 27.6l-6.5 1.7v-1.8l4.9-3-.4-8.2L3 19.1v-2.6l11-5v-6C14 3.6 14.7 2 16 2Z"/></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+const gpsPlaneIconActive = new Icon({
+  src: createPlaneIconSrc('#0ea5e9'),
+  width: 28,
+  height: 28,
+  rotateWithView: true
+});
+
+const gpsPlaneIconStale = new Icon({
+  src: createPlaneIconSrc('#f59e0b'),
+  width: 28,
+  height: 28,
+  rotateWithView: true
+});
+
 const gpsSource = new VectorSource();
 const gpsAccuracyFeature = new Feature();
 const gpsPositionFeature = new Feature();
@@ -465,7 +521,7 @@ const gpsLayer = new VectorLayer({
     const textStyle = telemetry
       ? new Text({
           text: telemetry,
-          offsetY: 18,
+          offsetY: Number.isFinite(heading) ? 20 : 18,
           font: '700 11px ui-monospace, SFMono-Regular, Consolas, monospace',
           fill: new Fill({ color: '#38bdf8' }),
           stroke: new Stroke({ color: 'rgba(15, 23, 42, 0.94)', width: 3.5 })
@@ -473,15 +529,10 @@ const gpsLayer = new VectorLayer({
       : undefined;
 
     if (Number.isFinite(heading)) {
+      const planeIcon = isStale ? gpsPlaneIconStale : gpsPlaneIconActive;
+      planeIcon.setRotation((heading * Math.PI) / 180);
       return new Style({
-        image: new RegularShape({
-          points: 3,
-          radius: 11,
-          rotation: (heading * Math.PI) / 180,
-          rotateWithView: true,
-          fill: new Fill({ color: fillColor }),
-          stroke: new Stroke({ color: '#ffffff', width: 2.2 })
-        }),
+        image: planeIcon,
         text: textStyle
       });
     }
@@ -498,7 +549,7 @@ const gpsLayer = new VectorLayer({
 });
 
 const scaleControl = new ScaleLine({
-  minWidth: 105
+  minWidth: 92
 });
 
 const map = new Map({
@@ -618,7 +669,7 @@ function syncCurrentPlanSettings() {
   }
 }
 
-function loadPlanOntoMap(planIdx, shouldFit = false) {
+function loadPlanOntoMap(planIdx, shouldFit = false, showNavlog = true) {
   const plan = savedPlans[planIdx];
   if (!plan) return;
   setRouteLocked(false);
@@ -633,7 +684,7 @@ function loadPlanOntoMap(planIdx, shouldFit = false) {
   applySettingsSnapshot(plan);
   refreshHistorySelect(planIdx);
   calculateRoute();
-  setNavlogVisible(true);
+  setNavlogVisible(showNavlog);
   if (shouldFit) {
     fitGeometryWithHudPadding(currentGeometry, 10);
   }
@@ -1005,7 +1056,7 @@ function calculateRoute() {
   `;
   el.navlogTfoot.appendChild(tfootRow);
 
-  measureTooltipElement.textContent = `${totalLength} ${distUnit} · ${humanTime}`;
+  measureTooltipElement.textContent = humanTime;
   measureTooltipElement.className = isDrawing
     ? 'ol-tooltip ol-tooltip-measure'
     : 'ol-tooltip ol-tooltip-static';
@@ -1152,6 +1203,8 @@ map.on('moveend', () => {
 let gpsWatchId = null;
 let gpsMode = 'off'; // 'off' | 'follow' | 'free'
 let lastGpsPt3857 = null;
+let lastGpsTrackAnchor = null;
+let lastMovingHeading = null;
 let wakeLockSentinel = null;
 let gpsFirstFix = true;
 
@@ -1172,10 +1225,17 @@ async function requestCockpitWakeLock(enable) {
   }
 }
 
-// Re-acquire Wake Lock automatically if user switches back to tab mid-flight
+function syncCockpitWakeLock() {
+  requestCockpitWakeLock(gpsWatchId !== null || instrumentsController.isActive());
+}
+
+// Re-acquire Wake Lock & audio context automatically if user switches back to tab mid-flight
 document.addEventListener('visibilitychange', () => {
-  if (gpsWatchId !== null && document.visibilityState === 'visible') {
-    requestCockpitWakeLock(true);
+  if (document.visibilityState === 'visible') {
+    if (gpsWatchId !== null || instrumentsController.isActive()) {
+      requestCockpitWakeLock(true);
+    }
+    instrumentsController.resumeAudioIfNeeded();
   }
 });
 
@@ -1202,7 +1262,7 @@ function setGpsModeState(nextMode) {
   }
 }
 
-function formatGpsTelemetry(coords) {
+function formatGpsTelemetry(coords, effectiveHeading) {
   const parts = [];
   const isMetric = el.logUnits.value === 'metric';
   if (Number.isFinite(coords.speed) && coords.speed >= 1.0) {
@@ -1211,12 +1271,8 @@ function formatGpsTelemetry(coords) {
       : `${Math.round(coords.speed * 1.94384)} kt`;
     parts.push(spd);
   }
-  if (
-    Number.isFinite(coords.heading) &&
-    coords.heading >= 0 &&
-    (coords.speed === null || coords.speed >= 1.0)
-  ) {
-    parts.push(`${formatDeg(coords.heading)}°`);
+  if (Number.isFinite(effectiveHeading)) {
+    parts.push(`${formatDeg(effectiveHeading)}°`);
   }
   if (Number.isFinite(coords.altitude)) {
     const alt = isMetric
@@ -1234,9 +1290,12 @@ function stopGpsTracking() {
   }
   gpsFirstFix = true;
   lastGpsPt3857 = null;
+  lastGpsTrackAnchor = null;
+  lastMovingHeading = null;
   gpsSource.clear();
   setGpsModeState('off');
-  requestCockpitWakeLock(false);
+  instrumentsController.onGpsStopped();
+  syncCockpitWakeLock();
 }
 
 function toggleGpsTracking() {
@@ -1255,7 +1314,7 @@ function toggleGpsTracking() {
 
   setGpsModeState('follow');
   gpsFirstFix = true;
-  requestCockpitWakeLock(true);
+  syncCockpitWakeLock();
 
   gpsWatchId = navigator.geolocation.watchPosition(
     (pos) => {
@@ -1264,18 +1323,49 @@ function toggleGpsTracking() {
       const pt3857 = fromLonLat(lonLat);
       lastGpsPt3857 = pt3857;
 
-      const validMovingHeading =
-        Number.isFinite(coords.heading) &&
-        coords.heading >= 0 &&
-        (coords.speed === null || coords.speed >= 1.0)
-          ? coords.heading
-          : null;
+      let validMovingHeading = null;
+      if (coords.speed !== null && coords.speed < 0.8) {
+        lastMovingHeading = null;
+        if (!Number.isFinite(coords.accuracy) || coords.accuracy <= 35) {
+          lastGpsTrackAnchor = { lonLat, pt3857 };
+        }
+      } else if (Number.isFinite(coords.heading) && coords.heading >= 0) {
+        validMovingHeading = coords.heading;
+        lastMovingHeading = validMovingHeading;
+        lastGpsTrackAnchor = { lonLat, pt3857 };
+      } else if (lastGpsTrackAnchor) {
+        const movedMeters = getLength(
+          new LineString([lastGpsTrackAnchor.pt3857, pt3857])
+        );
+        const minMove = Math.max(8, (coords.accuracy || 10) * 0.6);
+        if (movedMeters >= minMove) {
+          validMovingHeading = initialBearingDeg(
+            lastGpsTrackAnchor.lonLat,
+            lonLat
+          );
+          lastMovingHeading = validMovingHeading;
+          lastGpsTrackAnchor = { lonLat, pt3857 };
+        } else if (
+          coords.speed !== null &&
+          coords.speed >= 1.0 &&
+          lastMovingHeading !== null
+        ) {
+          validMovingHeading = lastMovingHeading;
+        }
+      } else {
+        lastGpsTrackAnchor = { lonLat, pt3857 };
+      }
 
       gpsPositionFeature.setGeometry(new Point(pt3857));
       gpsPositionFeature.setProperties({
         heading: validMovingHeading,
         stale: false,
-        telemetry: formatGpsTelemetry(coords)
+        telemetry: formatGpsTelemetry(coords, validMovingHeading)
+      });
+      instrumentsController.onGpsFix({
+        coords,
+        headingDeg: validMovingHeading,
+        timestamp: pos.timestamp
       });
 
       if (Number.isFinite(coords.accuracy) && coords.accuracy > 5) {
@@ -1321,6 +1411,185 @@ function toggleGpsTracking() {
     }
   );
 }
+
+// --- Discreet Backup Flight Instruments & Audible G-Tone Controller ---
+
+const instrumentsController = createInstrumentsController({
+  onStateChange: ({
+    active,
+    expanded,
+    audioEnabled,
+    isUserCalibrated,
+    sensorErrorNote
+  }) => {
+    el.gmeterBtn.setAttribute('aria-pressed', String(active));
+    el.instrumentsPanel.hidden = !(active && expanded);
+
+    if (active) {
+      el.gmeterReadout.hidden = false;
+      if (expanded) {
+        el.gmeterBtn.removeAttribute('data-inst-mode');
+        el.gmeterBtn.title = 'Instruments open (tap to turn off, or – to minimize)';
+      } else {
+        el.gmeterBtn.setAttribute('data-inst-mode', 'minimized');
+        el.gmeterBtn.title = 'Instruments running in background (tap to expand)';
+      }
+    } else {
+      el.gmeterReadout.hidden = true;
+      el.gmeterVal.textContent = '--';
+      el.gmeterBtn.removeAttribute('data-inst-mode');
+      el.gmeterBtn.removeAttribute('data-g-alert');
+      el.gmeterBtn.title =
+        sensorErrorNote || 'Toggle flight instruments & audible G-tone';
+    }
+
+    el.instAudioBtn.setAttribute('aria-pressed', String(audioEnabled));
+    el.instAudioBtn.textContent = audioEnabled ? '🔊 G-Tone' : '🔇 Muted';
+
+    if (sensorErrorNote) {
+      el.instCalBadge.textContent = sensorErrorNote.includes('HTTPS')
+        ? 'HTTPS req'
+        : 'GPS only';
+      el.instCalBadge.className = 'inst-cal-badge is-warn';
+    } else if (isUserCalibrated) {
+      el.instCalBadge.textContent = 'Leveled ✓';
+      el.instCalBadge.className = 'inst-cal-badge is-calibrated';
+    } else {
+      el.instCalBadge.textContent = 'Auto-level';
+      el.instCalBadge.className = 'inst-cal-badge';
+    }
+
+    syncCockpitWakeLock();
+  },
+  onUpdate: ({ imu, gMin, gMax, compassHeadingDeg, gps }) => {
+    if (imu) {
+      const gTxt = imu.gLoad.toFixed(1);
+      el.gmeterVal.textContent = gTxt;
+      el.instGBig.textContent = `${gTxt} G`;
+      el.instGPeaks.textContent =
+        gMin !== null && gMax !== null
+          ? `${gMin.toFixed(1)}–${gMax.toFixed(1)}`
+          : '— / —';
+
+      const alertLevel =
+        imu.gLoad >= 2.5 || imu.gLoad < 0.25
+          ? 'high'
+          : imu.gLoad >= 1.5 || imu.gLoad < 0.7
+            ? 'warn'
+            : '';
+
+      if (alertLevel) {
+        el.gmeterBtn.setAttribute('data-g-alert', alertLevel);
+        el.instGBig.setAttribute('data-g-alert', alertLevel);
+      } else {
+        el.gmeterBtn.removeAttribute('data-g-alert');
+        el.instGBig.removeAttribute('data-g-alert');
+      }
+
+      const tr = imu.turnRateDegPerSec;
+      const trSign = tr > 0.05 ? '+' : '';
+      el.instTurnVal.textContent = `${trSign}${tr.toFixed(1)}°/s`;
+      const pct = Math.min(50, Math.abs(tr / 5) * 50);
+      el.instTurnBar.style.left = tr >= 0 ? '50%' : `${50 - pct}%`;
+      el.instTurnBar.style.width = `${pct}%`;
+
+      el.instSlipBall.style.left = `${50 + imu.ballNorm * 40}%`;
+      el.instSlipBall.classList.toggle('is-uncoord', Math.abs(imu.ballNorm) > 0.52);
+
+      const pRound = Math.round(imu.pitchDeg);
+      const bRound = Math.round(imu.bankDeg);
+      const pStr = `${pRound > 0 ? '+' : ''}${pRound}°`;
+      const bStr =
+        bRound === 0 ? '0°' : `${Math.abs(bRound)}°${bRound > 0 ? 'R' : 'L'}`;
+      el.instAttVal.textContent = `P ${pStr} · B ${bStr}`;
+      const pitchPx = Math.max(-11, Math.min(11, imu.pitchDeg * 0.45));
+      el.instAttHorizon.style.transform = `rotate(${(-imu.bankDeg).toFixed(1)}deg) translateY(${pitchPx.toFixed(1)}px)`;
+    } else {
+      el.gmeterVal.textContent = gps.active ? 'GPS' : 'N/A';
+      el.instGBig.textContent = 'N/A';
+      el.instGPeaks.textContent = 'no IMU';
+      el.instTurnVal.textContent = '—';
+      el.instAttVal.textContent = '—';
+    }
+
+    const isMetric = el.logUnits.value === 'metric';
+    el.instGpsCell.classList.toggle('is-clickable', !gps.active);
+
+    if (gps.active && Number.isFinite(gps.trackDeg)) {
+      el.instHdgLabel.textContent = 'TRK';
+      el.instHdgVal.textContent = `${formatDeg(gps.trackDeg)}°`;
+    } else if (Number.isFinite(compassHeadingDeg)) {
+      el.instHdgLabel.textContent = 'MAG~';
+      el.instHdgVal.textContent = `${formatDeg(compassHeadingDeg)}°`;
+    } else {
+      el.instHdgLabel.textContent = 'GPS ALT';
+      el.instHdgVal.textContent = '—';
+    }
+
+    if (!gps.active) {
+      el.instAltVal.textContent = 'Tap for GPS';
+      el.instVsiVal.textContent = 'GPS off';
+    } else {
+      el.instAltVal.textContent = Number.isFinite(gps.altitudeM)
+        ? isMetric
+          ? `${Math.round(gps.altitudeM)} m`
+          : `${Math.round(gps.altitudeM * 3.28084)} ft`
+        : 'Fix…';
+      if (Number.isFinite(gps.vsiMps)) {
+        if (isMetric) {
+          const sign = gps.vsiMps >= 0.05 ? '+' : '';
+          el.instVsiVal.textContent = `${sign}${gps.vsiMps.toFixed(1)} m/s`;
+        } else {
+          const fpm = Math.round((gps.vsiMps * 196.85) / 25) * 25;
+          const sign = fpm > 0 ? '+' : '';
+          el.instVsiVal.textContent = `${sign}${fpm} fpm`;
+        }
+      } else {
+        el.instVsiVal.textContent = 'VSI —';
+      }
+    }
+  }
+});
+
+function toggleInstrumentsButton() {
+  if (!instrumentsController.isActive()) {
+    instrumentsController.start();
+  } else if (!instrumentsController.isExpanded()) {
+    instrumentsController.setExpanded(true);
+  } else {
+    instrumentsController.stop();
+  }
+}
+
+el.instLevelBtn.addEventListener('click', () => {
+  const ok = instrumentsController.calibrateLevel();
+  if (ok) {
+    const prev = el.instLevelBtn.textContent;
+    el.instLevelBtn.textContent = '✓ Zeroed';
+    setTimeout(() => {
+      el.instLevelBtn.textContent = prev;
+    }, 1300);
+  }
+});
+
+el.instAudioBtn.addEventListener('click', () => {
+  instrumentsController.setAudioEnabled(!instrumentsController.isAudioEnabled());
+  savePrefs();
+});
+
+el.instMinBtn.addEventListener('click', () => {
+  instrumentsController.setExpanded(false);
+});
+
+el.instOffBtn.addEventListener('click', () => {
+  instrumentsController.stop();
+});
+
+el.instGpsCell.addEventListener('click', () => {
+  if (gpsWatchId === null) {
+    toggleGpsTracking();
+  }
+});
 
 // --- Populate Select Controls ---
 
@@ -1394,6 +1663,10 @@ function populateFlightSelects() {
     document.body.classList.add('is-night-map');
   }
 
+  if (typeof prefs.instAudio === 'boolean') {
+    instrumentsController.setAudioEnabled(prefs.instAudio);
+  }
+
   if (prefs.metarOverlay) {
     toggleMetarLayer(true);
   }
@@ -1406,8 +1679,15 @@ function populateMapSelect() {
     opt.title = preset.url;
     el.tileSource.add(opt);
   }
+  const prefs = loadPrefs();
+  const savedPreset =
+    !hasUrlMapOverride && !isFileProtocol && prefs.mapId
+      ? mapCatalog.find((m) => m.id === prefs.mapId && !m.isPickedFolder)
+      : null;
   const initialPreset =
-    mapCatalog.find((m) => m.id === initialMapId) || mapCatalog[0];
+    savedPreset ||
+    mapCatalog.find((m) => m.id === initialMapId) ||
+    mapCatalog[0];
   el.tileSource.value = initialPreset.id;
   mapController.applyMapPreset(initialPreset);
   syncAeroToggleState();
@@ -1476,6 +1756,7 @@ el.tileSource.addEventListener('change', () => {
     mapController.applyMapPreset(chosen);
     syncAeroToggleState();
     updateChartZoomHint();
+    savePrefs();
   }
 });
 
@@ -1889,16 +2170,17 @@ el.cacheCorridorBtn.addEventListener('click', async () => {
       }
     });
 
-    el.offlineCacheStatus.textContent = '2/2 Caching corridor METARs & 48h winds aloft…';
-    const [wxRes, windOk] = await Promise.all([
+    el.offlineCacheStatus.textContent =
+      '2/2 Caching 45 NM corridor METARs & multi-point 48h route forecasts…';
+    const [wxRes, fcstRes] = await Promise.all([
       metarController.prefetchCorridorMetars(targetPts).catch(() => ({ stationsStored: 0 })),
-      fetchAloftWinds(midPt[0], midPt[1]).then(() => true).catch(() => false)
+      prefetchRouteForecasts(targetPts).catch(() => ({ stored: 0 }))
     ]);
 
     const totalNow = await countCachedTiles();
     const aeroNote = includeAero ? ' (+Aero)' : '';
-    const windNote = windOk ? ' · Winds ✓' : '';
-    el.offlineCacheStatus.textContent = `Flight-ready: ${res.stored} tiles${aeroNote} · ${wxRes.stationsStored} METARs${windNote} (Total tiles: ${totalNow})`;
+    const fcstNote = fcstRes.stored > 0 ? ` · ${fcstRes.stored} Forecasts ✓` : '';
+    el.offlineCacheStatus.textContent = `Flight-ready: ${res.stored} tiles${aeroNote} · ${wxRes.stationsStored} METARs${fcstNote} (Total tiles: ${totalNow})`;
   } catch (err) {
     el.offlineCacheStatus.textContent = err.message;
   } finally {
@@ -1999,6 +2281,7 @@ el.zoomOutBtn.addEventListener('click', () => {
 });
 
 el.locateBtn.addEventListener('click', toggleGpsTracking);
+el.gmeterBtn.addEventListener('click', toggleInstrumentsButton);
 
 el.lockRouteBtn.addEventListener('click', () => {
   if (el.lockRouteBtn.disabled) return;
@@ -2030,103 +2313,241 @@ el.clearRouteBtn.addEventListener('click', () => {
   calculateRoute();
 });
 
-el.copyCsvBtn.addEventListener('click', async () => {
-  if (!currentCsvText || !navigator.clipboard) return;
-  try {
-    await navigator.clipboard.writeText(currentCsvText);
-    const prev = el.copyCsvBtn.textContent;
-    el.copyCsvBtn.textContent = 'Copied ✓';
-    setTimeout(() => {
-      el.copyCsvBtn.textContent = prev;
-    }, 1600);
-  } catch {
-    // clipboard blocked on insecure context
-  }
-});
+// Route Corridor Weather Briefing (Live + Offline Cached METARs & 48h Open-Meteo Forecast)
+let activeWxKind = 'metar';
 
-// METAR & TAF via NOAA AviationWeather.gov Data API (with offline cached METAR fallback)
-function renderOfflineRouteWeatherDialog(kind, lonLatVertices) {
-  const { lastSyncAt, stations } = metarController.getCachedCorridorMetars(lonLatVertices);
+function syncOnlineDependentButtons() {
+  const offline = navigator.onLine === false;
+  el.wxOpenNoaaBtn.disabled = offline;
+  el.wxOpenNoaaBtn.textContent = offline
+    ? 'NOAA Raw Text (Offline)'
+    : activeWxKind === 'taf'
+      ? 'Open Official NOAA TAFs ↗'
+      : 'Open Official NOAA METARs ↗';
+  el.trackAdsb.title = offline
+    ? 'Offline — ADS-B Exchange requires internet'
+    : 'Open ADS-B Exchange tracker by ICAO hex';
+}
+
+window.addEventListener('online', syncOnlineDependentButtons);
+window.addEventListener('offline', syncOnlineDependentButtons);
+
+function renderMetarBriefingCards(lonLatVertices, didLiveSync) {
+  const { lastSyncAt, stations } = metarController.getCachedCorridorMetars(
+    lonLatVertices,
+    45
+  );
   const ageStr = lastSyncAt ? formatAgeCompact(lastSyncAt) : '';
-  const ageLabel = ageStr ? (ageStr === 'now' ? '<1m ago' : `${ageStr} ago`) : 'never synced';
+  const ageLabel = ageStr
+    ? ageStr === 'now'
+      ? '<1m ago'
+      : `${ageStr} ago`
+    : 'not synced yet';
+  const offline = navigator.onLine === false || !didLiveSync;
 
-  if (kind === 'taf') {
-    el.offlineWxBanner.textContent = `⚠ Offline mode — AviationWeather.gov TAFs require internet before takeoff. Showing cached corridor METARs below (last synced ${ageLabel}).`;
-  } else {
-    el.offlineWxBanner.textContent = `⚠ Offline mode — showing ${stations.length} cached corridor METAR station${stations.length === 1 ? '' : 's'} (last synced ${ageLabel}).`;
-  }
+  el.offlineWxBanner.textContent = offline
+    ? `Offline / cached corridor METARs within 45 NM (${stations.length} station${stations.length === 1 ? '' : 's'} · synced ${ageLabel}).`
+    : `Live corridor METARs within 45 NM of route (${stations.length} station${stations.length === 1 ? '' : 's'} · synced ${ageLabel}).`;
 
   el.offlineWxList.innerHTML = '';
   if (stations.length === 0) {
     const empty = document.createElement('p');
     empty.className = 'status-note';
     empty.textContent =
-      'No cached METARs along this route yet. Connect to internet before flight and tap Offline → Prepare Route for Offline.';
+      'No METAR stations cached within 45 NM of this route yet. Connect to internet before flight or tap Offline → Prepare Route for Offline.';
     el.offlineWxList.appendChild(empty);
-  } else {
-    for (const st of stations) {
-      const card = document.createElement('div');
-      card.className = 'offline-wx-item';
-
-      const head = document.createElement('div');
-      head.className = 'offline-wx-head';
-
-      const catBadge = document.createElement('span');
-      catBadge.className = `metar-cat-badge metar-cat-${st.category.toLowerCase()}`;
-      catBadge.textContent = st.category;
-      head.appendChild(catBadge);
-
-      const icaoEl = document.createElement('strong');
-      icaoEl.className = 'metar-icao';
-      icaoEl.textContent = st.icao;
-      head.appendChild(icaoEl);
-
-      if (st.siteName) {
-        const nameEl = document.createElement('span');
-        nameEl.className = 'metar-meta';
-        nameEl.textContent = st.siteName;
-        head.appendChild(nameEl);
-      }
-
-      if (st.windSpdKts !== null && (st.windDirDeg !== null || st.windSpdKts === 0)) {
-        const useBtn = document.createElement('button');
-        useBtn.type = 'button';
-        useBtn.className = 'mini-btn mini-btn-accent';
-        useBtn.style.marginLeft = 'auto';
-        useBtn.textContent = `Use Wind (${st.windDirDeg ?? 0}°/${st.windSpdKts}kt)`;
-        useBtn.addEventListener('click', () => {
-          applyWindValues(st.windDirDeg ?? 0, st.windSpdKts ?? 0);
-          el.offlineWxDialog.close();
-        });
-        head.appendChild(useBtn);
-      }
-
-      const rawEl = document.createElement('div');
-      rawEl.className = 'metar-raw-line';
-      rawEl.textContent = st.raw;
-
-      card.append(head, rawEl);
-      el.offlineWxList.appendChild(card);
-    }
-  }
-
-  el.offlineWxDialog.showModal();
-}
-
-function openRouteWeather(kind) {
-  const lonLatVertices = getActiveLonLatVertices();
-  if (lonLatVertices.length < 2) return;
-  if (navigator.onLine === false) {
-    renderOfflineRouteWeatherDialog(kind, lonLatVertices);
     return;
   }
+
+  for (const st of stations) {
+    const card = document.createElement('div');
+    card.className = 'offline-wx-item';
+
+    const head = document.createElement('div');
+    head.className = 'offline-wx-head';
+
+    const catBadge = document.createElement('span');
+    catBadge.className = `metar-cat-badge metar-cat-${st.category.toLowerCase()}`;
+    catBadge.textContent = st.category;
+    head.appendChild(catBadge);
+
+    const icaoEl = document.createElement('strong');
+    icaoEl.className = 'metar-icao';
+    icaoEl.textContent = st.icao;
+    head.appendChild(icaoEl);
+
+    if (st.siteName) {
+      const nameEl = document.createElement('span');
+      nameEl.className = 'metar-meta';
+      nameEl.textContent = st.siteName;
+      head.appendChild(nameEl);
+    }
+
+    const posEl = document.createElement('span');
+    posEl.className = 'wx-corridor-pos';
+    posEl.textContent = `+${st.alongNm} NM · ${st.offTrackNm} NM off`;
+    head.appendChild(posEl);
+
+    if (st.windSpdKts !== null && (st.windDirDeg !== null || st.windSpdKts === 0)) {
+      const useBtn = document.createElement('button');
+      useBtn.type = 'button';
+      useBtn.className = 'mini-btn mini-btn-accent';
+      useBtn.style.marginLeft = 'auto';
+      useBtn.textContent = `Use Wind (${st.windDirDeg ?? 0}°/${st.windSpdKts}kt)`;
+      useBtn.addEventListener('click', () => {
+        applyWindValues(st.windDirDeg ?? 0, st.windSpdKts ?? 0);
+        el.offlineWxDialog.close();
+      });
+      head.appendChild(useBtn);
+    }
+
+    const rawEl = document.createElement('div');
+    rawEl.className = 'metar-raw-line';
+    rawEl.textContent = st.raw;
+
+    card.append(head, rawEl);
+    el.offlineWxList.appendChild(card);
+  }
+}
+
+async function renderForecastBriefingCards(lonLatVertices) {
+  el.offlineWxBanner.textContent = 'Loading 24h route weather forecast…';
+  el.offlineWxList.innerHTML = '';
+
+  const briefing = await getRouteForecastBriefing(lonLatVertices);
+  if (briefing.sections.length === 0) {
+    el.offlineWxBanner.textContent =
+      '⚠ Offline — no cached route forecast found. Connect before flight and tap Offline → Prepare Route for Offline.';
+    return;
+  }
+
+  const ageStr = briefing.fetchedAt ? formatAgeCompact(briefing.fetchedAt) : '';
+  const ageLabel = ageStr === 'now' ? '<1m ago' : `${ageStr} ago`;
+  el.offlineWxBanner.textContent = briefing.anyLive
+    ? `24h Aviation Route Forecast (Open-Meteo · updated ${ageLabel}). Always cross-check official NOAA/state TAFs.`
+    : `⚠ Offline cached 24h Route Forecast (saved ${ageLabel}). Always cross-check official TAFs before flight.`;
+
+  el.offlineWxList.innerHTML = '';
+  for (const sec of briefing.sections) {
+    const box = document.createElement('div');
+    box.className = 'wx-fcst-section';
+
+    const title = document.createElement('div');
+    title.className = 'wx-fcst-title';
+    title.innerHTML = `<span>${sec.label} · ${formatCoordHuman([sec.lon, sec.lat])}</span>`;
+    box.appendChild(title);
+
+    const scroll = document.createElement('div');
+    scroll.className = 'wx-fcst-scroll';
+
+    const table = document.createElement('table');
+    table.className = 'wx-fcst-table';
+    table.innerHTML = `
+      <thead>
+        <tr>
+          <th>UTC</th>
+          <th>Cat</th>
+          <th>Sfc Wind</th>
+          <th>Vis</th>
+          <th>Clouds</th>
+          <th>T/Td</th>
+          <th>QNH</th>
+          <th>Wx</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    `;
+    const tbody = table.querySelector('tbody');
+
+    for (const row of sec.hourlyRows) {
+      const tr = document.createElement('tr');
+      const windStr =
+        row.windSpdKts !== null
+          ? `${String(row.windDirDeg ?? 0).padStart(3, '0')}°/${row.windSpdKts}${row.windGustKts ? `G${row.windGustKts}` : ''}kt`
+          : '—';
+
+      tr.innerHTML = `
+        <td>${row.utcLabel}</td>
+        <td><span class="metar-cat-badge metar-cat-${row.category.toLowerCase()}">${row.category}</span></td>
+        <td>${windStr}</td>
+        <td>${row.visText}</td>
+        <td>${row.cloudText}</td>
+        <td>${row.tempDewText}</td>
+        <td>${row.qnhText}</td>
+        <td>${row.wxText}</td>
+        <td></td>
+      `;
+
+      if (row.windSpdKts !== null) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'mini-btn mini-btn-accent';
+        btn.textContent = 'Use';
+        btn.title = 'Apply surface wind to flight plan';
+        btn.addEventListener('click', () => {
+          applyWindValues(row.windDirDeg ?? 0, row.windSpdKts ?? 0);
+          el.offlineWxDialog.close();
+        });
+        tr.lastElementChild.appendChild(btn);
+      }
+
+      tbody.appendChild(tr);
+    }
+
+    scroll.appendChild(table);
+    box.appendChild(scroll);
+    el.offlineWxList.appendChild(box);
+  }
+}
+
+async function openRouteWeather(kind) {
+  const lonLatVertices = getActiveLonLatVertices();
+  if (lonLatVertices.length < 2) return;
+
+  activeWxKind = kind === 'taf' ? 'taf' : 'metar';
+  const isTaf = activeWxKind === 'taf';
+  el.wxTabMetar.setAttribute('aria-selected', String(!isTaf));
+  el.wxTabTaf.setAttribute('aria-selected', String(isTaf));
+  el.wxTabMetar.classList.toggle('mini-btn-accent', !isTaf);
+  el.wxTabTaf.classList.toggle('mini-btn-accent', isTaf);
+  syncOnlineDependentButtons();
+
+  if (!el.offlineWxDialog.open) {
+    el.offlineWxDialog.showModal();
+  }
+
+  if (isTaf) {
+    await renderForecastBriefingCards(lonLatVertices);
+    return;
+  }
+
+  // Render cached corridor METARs immediately, then refresh live if online
+  renderMetarBriefingCards(lonLatVertices, false);
+  if (navigator.onLine !== false) {
+    try {
+      const res = await metarController.prefetchCorridorMetars(lonLatVertices);
+      if (activeWxKind === 'metar' && el.offlineWxDialog.open) {
+        renderMetarBriefingCards(lonLatVertices, res.stationsStored > 0);
+      }
+    } catch {
+      // keep cached view
+    }
+  }
+}
+
+el.wxTabMetar.addEventListener('click', () => openRouteWeather('metar'));
+el.wxTabTaf.addEventListener('click', () => openRouteWeather('taf'));
+el.wxOpenNoaaBtn.addEventListener('click', () => {
+  const lonLatVertices = getActiveLonLatVertices();
+  if (lonLatVertices.length < 2 || navigator.onLine === false) return;
   const bbox = computeRouteBboxString(lonLatVertices, 45);
   const url =
-    kind === 'metar'
+    activeWxKind === 'metar'
       ? `https://aviationweather.gov/api/data/metar?bbox=${bbox}&hours=2&format=raw`
       : `https://aviationweather.gov/api/data/taf?bbox=${bbox}&format=raw`;
   window.open(url, '_blank', 'noopener,noreferrer');
-}
+});
 
 el.pathWeather.addEventListener('click', () => openRouteWeather('metar'));
 el.pathForecast.addEventListener('click', () => openRouteWeather('taf'));
@@ -2187,6 +2608,7 @@ window.addEventListener('resize', syncBottomScaleLift);
 populateFlightSelects();
 populateMapSelect();
 refreshHistorySelect(activePlanIndex >= 0 ? activePlanIndex : 0);
+syncOnlineDependentButtons();
 
 if (urlRouteCoords && urlRouteCoords.length >= 2) {
   const incomingKey = encodeRouteParam(urlRouteCoords);
@@ -2194,13 +2616,13 @@ if (urlRouteCoords && urlRouteCoords.length >= 2) {
     (p) => encodeRouteParam(p.coordsLonLat) === incomingKey
   );
   if (existingIdx >= 0) {
-    loadPlanOntoMap(existingIdx, false);
+    loadPlanOntoMap(existingIdx, false, false);
   } else {
     registerNewOrUpdatedPlan(urlRouteCoords, 'Shared Route', false);
-    loadPlanOntoMap(0, true);
+    loadPlanOntoMap(0, true, false);
   }
 } else if (savedPlans.length > 0) {
-  loadPlanOntoMap(0, false);
+  loadPlanOntoMap(0, false, false);
 } else {
   calculateRoute();
 }

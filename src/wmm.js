@@ -3,6 +3,8 @@
  * Public Domain NOAA / NCEI coefficients + Open-Meteo Aloft Wind helper.
  */
 
+import { greatCircleSegments } from './geodesy.js';
+
 const WMM_EPOCH = 2025.0;
 const WGS84_A = 6378.137; // semi-major axis km
 const WGS84_E2 = 0.00669437999014; // first eccentricity squared
@@ -163,7 +165,43 @@ export function computeMagneticDeclination(lonDeg, latDeg, altKm = 0.3, date = n
 }
 
 const STORAGE_WINDS_CACHE_KEY = 'vfr_planner_winds_cache_v1';
-const MAX_CACHED_WIND_POINTS = 6;
+const MAX_CACHED_WIND_POINTS = 14;
+
+const WMO_WEATHER_LABELS = {
+  0: 'Clear',
+  1: 'Mainly clear',
+  2: 'SCT clouds',
+  3: 'OVC clouds',
+  45: 'Fog',
+  48: 'Rime fog',
+  51: 'Light drizzle',
+  53: 'Drizzle',
+  55: 'Heavy drizzle',
+  56: 'Frz drizzle',
+  57: 'Frz drizzle',
+  61: 'Light rain',
+  63: 'Rain',
+  65: 'Heavy rain',
+  66: 'Frz rain',
+  67: 'Frz rain',
+  71: 'Light snow',
+  73: 'Snow',
+  75: 'Heavy snow',
+  77: 'Snow grains',
+  80: 'Rain showers',
+  81: 'Showers',
+  82: 'Heavy showers',
+  85: 'Snow showers',
+  86: 'Heavy snow shwrs',
+  95: 'Thunderstorm',
+  96: 'TS + hail',
+  99: 'Heavy TS + hail'
+};
+
+function approxDistKm(lon1, lat1, lon2, lat2) {
+  const cosLat = Math.cos((((lat1 + lat2) * 0.5) * Math.PI) / 180);
+  return Math.hypot((lon2 - lon1) * cosLat * 111.32, (lat2 - lat1) * 111.32);
+}
 
 function loadWindsCache() {
   if (typeof localStorage === 'undefined') return [];
@@ -196,14 +234,11 @@ function saveWindsCacheEntry(entry) {
 
 function findNearestCachedWindEntry(lon, lat, maxDistKm = 350) {
   const list = loadWindsCache();
-  const cosLat = Math.cos((lat * Math.PI) / 180);
   let best = null;
   let bestDistKm = Infinity;
   for (const item of list) {
     if (!item?.hourly?.time?.length) continue;
-    const dxKm = (item.lon - lon) * cosLat * 111.32;
-    const dyKm = (item.lat - lat) * 111.32;
-    const distKm = Math.hypot(dxKm, dyKm);
+    const distKm = approxDistKm(lon, lat, item.lon, item.lat);
     if (distKm <= maxDistKm && distKm < bestDistKm) {
       bestDistKm = distKm;
       best = item;
@@ -212,12 +247,11 @@ function findNearestCachedWindEntry(lon, lat, maxDistKm = 350) {
   return best;
 }
 
-function extractLevelsFromForecastData(data) {
-  const times = data.hourly?.time || [];
+function findCurrentHourIndex(times) {
+  if (!Array.isArray(times) || times.length === 0) return 0;
   const nowUtcHour = new Date().toISOString().slice(0, 13) + ':00';
   let idx = times.indexOf(nowUtcHour);
   if (idx < 0) {
-    // Pick closest hourly timestamp
     const nowMs = Date.now();
     let bestDiff = Infinity;
     times.forEach((t, i) => {
@@ -228,7 +262,21 @@ function extractLevelsFromForecastData(data) {
       }
     });
   }
-  if (idx < 0) idx = 0;
+  return idx < 0 ? 0 : idx;
+}
+
+function estimateForecastCategory(visMeters, cloudLowPct, wxCode) {
+  const vis = Number.isFinite(visMeters) ? visMeters : 10000;
+  const lowCld = Number.isFinite(cloudLowPct) ? cloudLowPct : 0;
+  if (vis < 1600 || wxCode === 45 || wxCode === 48) return 'LIFR';
+  if (vis < 5000 || wxCode >= 95) return 'IFR';
+  if (vis <= 8000 || lowCld >= 75) return 'MVFR';
+  return 'VFR';
+}
+
+function extractLevelsFromForecastData(data) {
+  const times = data.hourly?.time || [];
+  const idx = findCurrentHourIndex(times);
 
   const sfcDir =
     data.hourly?.wind_direction_10m?.[idx] ?? data.current?.wind_direction_10m ?? 0;
@@ -270,9 +318,100 @@ function extractLevelsFromForecastData(data) {
   };
 }
 
+export function extractHourlySurfaceForecast(data, maxRows = 10) {
+  const h = data?.hourly;
+  const times = h?.time || [];
+  if (times.length === 0) return [];
+
+  const startIdx = findCurrentHourIndex(times);
+  // Tactical 1h steps for first 4h, then 2h/3h steps across ~24h
+  const offsets = [0, 1, 2, 3, 5, 7, 10, 13, 17, 21];
+  const baseDate = times[startIdx]?.slice(0, 10) || '';
+  const rows = [];
+
+  for (const off of offsets) {
+    const i = startIdx + off;
+    if (i >= times.length || rows.length >= maxRows) break;
+    const iso = times[i];
+    const dayPrefix = iso.slice(0, 10) !== baseDate ? '+1d ' : '';
+    const utcLabel = `${dayPrefix}${iso.slice(11, 16)}Z`;
+
+    const visMeters = h.visibility?.[i];
+    const cloudLow = h.cloud_cover_low?.[i];
+    const cloudTotal = h.cloud_cover?.[i];
+    const wxCode = h.weather_code?.[i];
+    const windDir = h.wind_direction_10m?.[i];
+    const windSpd = h.wind_speed_10m?.[i];
+    const windGust = h.wind_gusts_10m?.[i];
+    const tempC = h.temperature_2m?.[i];
+    const dewC = h.dew_point_2m?.[i];
+    const qnh = h.pressure_msl?.[i];
+    const precipProb = h.precipitation_probability?.[i];
+
+    rows.push({
+      utcLabel,
+      category: estimateForecastCategory(visMeters, cloudLow, wxCode),
+      windDirDeg: Number.isFinite(windDir) ? Math.round(windDir) : null,
+      windSpdKts: Number.isFinite(windSpd) ? Math.round(windSpd) : null,
+      windGustKts:
+        Number.isFinite(windGust) && windGust > (windSpd ?? 0) + 4
+          ? Math.round(windGust)
+          : null,
+      visText: Number.isFinite(visMeters)
+        ? visMeters >= 10000
+          ? '≥10km'
+          : `${(visMeters / 1000).toFixed(1)}km`
+        : '—',
+      cloudText: Number.isFinite(cloudLow)
+        ? `L:${Math.round(cloudLow)}% T:${Math.round(cloudTotal ?? cloudLow)}%`
+        : Number.isFinite(cloudTotal)
+          ? `${Math.round(cloudTotal)}%`
+          : '—',
+      tempDewText:
+        Number.isFinite(tempC) && Number.isFinite(dewC)
+          ? `${Math.round(tempC)}°/${Math.round(dewC)}°`
+          : '—',
+      qnhText: Number.isFinite(qnh) ? `${Math.round(qnh)}` : '—',
+      wxText:
+        WMO_WEATHER_LABELS[wxCode] ||
+        (Number.isFinite(precipProb) && precipProb >= 30
+          ? `${Math.round(precipProb)}% precip`
+          : '—')
+    });
+  }
+
+  return rows;
+}
+
+export function buildRouteSamplePoints(lonLatVertices) {
+  if (!Array.isArray(lonLatVertices) || lonLatVertices.length === 0) return [];
+  if (lonLatVertices.length === 1) {
+    return [{ label: 'Waypoint', lon: lonLatVertices[0][0], lat: lonLatVertices[0][1] }];
+  }
+
+  const dep = lonLatVertices[0];
+  const dest = lonLatVertices[lonLatVertices.length - 1];
+  const midIdx = Math.floor((lonLatVertices.length - 1) / 2);
+  const segs = greatCircleSegments(lonLatVertices[midIdx], lonLatVertices[midIdx + 1], 5);
+  const flat = segs.flat();
+  const mid = flat[Math.floor(flat.length / 2)] || dep;
+
+  const out = [{ label: 'Departure', lon: dep[0], lat: dep[1] }];
+  if (
+    approxDistKm(dep[0], dep[1], mid[0], mid[1]) > 25 &&
+    approxDistKm(dest[0], dest[1], mid[0], mid[1]) > 25
+  ) {
+    out.push({ label: 'Enroute Midpoint', lon: mid[0], lat: mid[1] });
+  }
+  if (approxDistKm(dep[0], dep[1], dest[0], dest[1]) > 15) {
+    out.push({ label: 'Destination', lon: dest[0], lat: dest[1] });
+  }
+  return out;
+}
+
 /**
- * Fetch current/hourly forecast winds aloft at [lon, lat] from Open-Meteo (free, CORS: *, no API key),
- * persisting the multi-hour forecast profile locally for offline in-flight fallback.
+ * Fetch current/hourly forecast winds aloft + aviation surface weather at [lon, lat]
+ * from Open-Meteo (free, CORS: *, no API key), persisting the 48h profile locally for offline flight.
  */
 export async function fetchAloftWinds(lon, lat) {
   const params = new URLSearchParams({
@@ -280,38 +419,110 @@ export async function fetchAloftWinds(lon, lat) {
     longitude: lon.toFixed(4),
     current: 'wind_speed_10m,wind_direction_10m,wind_gusts_10m',
     hourly:
-      'wind_speed_10m,wind_direction_10m,wind_gusts_10m,wind_speed_925hPa,wind_direction_925hPa,wind_speed_850hPa,wind_direction_850hPa,wind_speed_700hPa,wind_direction_700hPa',
+      'temperature_2m,dew_point_2m,pressure_msl,visibility,cloud_cover,cloud_cover_low,precipitation_probability,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,wind_speed_925hPa,wind_direction_925hPa,wind_speed_850hPa,wind_direction_850hPa,wind_speed_700hPa,wind_direction_700hPa',
     wind_speed_unit: 'kn',
     forecast_days: '2',
     timezone: 'UTC'
   });
 
-  try {
-    const res = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    const fetchedAt = Date.now();
-    saveWindsCacheEntry({
-      lon: Number(lon.toFixed(3)),
-      lat: Number(lat.toFixed(3)),
-      fetchedAt,
-      current: data.current,
-      hourly: data.hourly
-    });
-    return {
-      ...extractLevelsFromForecastData(data),
-      fromCache: false,
-      fetchedAt
-    };
-  } catch (err) {
-    const cached = findNearestCachedWindEntry(lon, lat);
-    if (cached) {
-      return {
-        ...extractLevelsFromForecastData(cached),
-        fromCache: true,
-        fetchedAt: cached.fetchedAt
+  const isOffline =
+    typeof navigator !== 'undefined' && navigator.onLine === false;
+
+  if (!isOffline) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6500);
+      const res = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`, {
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const fetchedAt = Date.now();
+      const entry = {
+        lon: Number(lon.toFixed(3)),
+        lat: Number(lat.toFixed(3)),
+        fetchedAt,
+        current: data.current,
+        hourly: data.hourly
       };
+      saveWindsCacheEntry(entry);
+      return {
+        ...extractLevelsFromForecastData(entry),
+        hourlyRows: extractHourlySurfaceForecast(entry),
+        fromCache: false,
+        fetchedAt
+      };
+    } catch (err) {
+      const cached = findNearestCachedWindEntry(lon, lat);
+      if (cached) {
+        return {
+          ...extractLevelsFromForecastData(cached),
+          hourlyRows: extractHourlySurfaceForecast(cached),
+          fromCache: true,
+          fetchedAt: cached.fetchedAt
+        };
+      }
+      throw err;
     }
-    throw err;
   }
+
+  const cached = findNearestCachedWindEntry(lon, lat);
+  if (cached) {
+    return {
+      ...extractLevelsFromForecastData(cached),
+      hourlyRows: extractHourlySurfaceForecast(cached),
+      fromCache: true,
+      fetchedAt: cached.fetchedAt
+    };
+  }
+  throw new Error('Offline — no cached forecast available near this point');
+}
+
+export async function prefetchRouteForecasts(lonLatVertices) {
+  const pts = buildRouteSamplePoints(lonLatVertices);
+  const results = await Promise.allSettled(
+    pts.map((pt) => fetchAloftWinds(pt.lon, pt.lat))
+  );
+  const okCount = results.filter((r) => r.status === 'fulfilled').length;
+  return { requested: pts.length, stored: okCount };
+}
+
+export async function getRouteForecastBriefing(lonLatVertices) {
+  const pts = buildRouteSamplePoints(lonLatVertices);
+  const sections = [];
+  let anyLive = false;
+  let oldestFetchedAt = 0;
+
+  await Promise.all(
+    pts.map(async (pt, idx) => {
+      try {
+        const res = await fetchAloftWinds(pt.lon, pt.lat);
+        if (!res.fromCache) anyLive = true;
+        if (
+          res.fetchedAt &&
+          (oldestFetchedAt === 0 || res.fetchedAt < oldestFetchedAt)
+        ) {
+          oldestFetchedAt = res.fetchedAt;
+        }
+        sections[idx] = {
+          label: pt.label,
+          lon: pt.lon,
+          lat: pt.lat,
+          fromCache: res.fromCache,
+          fetchedAt: res.fetchedAt,
+          levels: res.levels,
+          hourlyRows: res.hourlyRows || []
+        };
+      } catch {
+        sections[idx] = null;
+      }
+    })
+  );
+
+  return {
+    anyLive,
+    fetchedAt: oldestFetchedAt,
+    sections: sections.filter(Boolean)
+  };
 }

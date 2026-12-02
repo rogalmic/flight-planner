@@ -1,8 +1,7 @@
-const CACHE_NAME = 'vfr-planner-shell-v4';
+const CACHE_NAME = 'vfr-planner-shell-v6';
 const SHELL_ASSETS = [
   './',
   './index.html',
-  './flight.html',
   './links.html',
   './manifest.webmanifest',
   './icons/icon-180.png',
@@ -79,25 +78,30 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE_NAME);
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000);
+      const cachedShell =
+        (await cache.match(cleanKeyUrl, { ignoreSearch: true })) ||
+        (url.pathname.endsWith('/links.html')
+          ? null
+          : await cache.match('./index.html'));
 
-      try {
-        const networkRes = await fetch(request, { signal: controller.signal });
-        clearTimeout(timeoutId);
-        if (networkRes && networkRes.ok) {
-          cache.put(cleanKeyUrl, networkRes.clone());
-        }
-        return networkRes;
-      } catch {
-        clearTimeout(timeoutId);
-        return (
-          (await cache.match(cleanKeyUrl, { ignoreSearch: true })) ||
-          (await cache.match('./index.html')) ||
-          (await cache.match('./flight.html')) ||
-          Response.error()
-        );
+      const revalidatePromise = fetch(request)
+        .then((networkRes) => {
+          if (networkRes && networkRes.ok) {
+            cache.put(cleanKeyUrl, networkRes.clone());
+          }
+          return networkRes;
+        })
+        .catch(() => null);
+
+      // Serve cached shell immediately for instant offline / weak-ramp launch,
+      // while refreshing the cache in the background when online.
+      if (cachedShell) {
+        event.waitUntil(revalidatePromise);
+        return cachedShell;
       }
+
+      const freshRes = await revalidatePromise;
+      return freshRes || (await cache.match('./index.html')) || Response.error();
     })()
   );
 });

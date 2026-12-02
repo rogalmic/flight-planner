@@ -10,6 +10,7 @@ import Stroke from 'ol/style/Stroke.js';
 import Style from 'ol/style/Style.js';
 import Text from 'ol/style/Text.js';
 
+import { greatCircleSegments } from './geodesy.js';
 import { IEM_ASOS_NETWORKS } from './metar-networks.js';
 
 const IEM_CURRENTS_BASE = 'https://mesonet.agron.iastate.edu/api/1/currents.geojson?network=';
@@ -151,6 +152,66 @@ function escapeHtml(str) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
+}
+
+/**
+ * Compute shortest off-track distance (in NM) and along-track distance (in NM from departure)
+ * from a point [ptLon, ptLat] to a great-circle route polyline.
+ */
+export function computeCorridorMetricsNm(ptLon, ptLat, lonLatVertices) {
+  if (!Array.isArray(lonLatVertices) || lonLatVertices.length === 0) {
+    return { offTrackNm: Infinity, alongNm: 0 };
+  }
+  if (lonLatVertices.length === 1) {
+    const [lon0, lat0] = lonLatVertices[0];
+    const cosLat = Math.cos((((ptLat + lat0) * 0.5) * Math.PI) / 180);
+    const dxNm = (ptLon - lon0) * 60 * cosLat;
+    const dyNm = (ptLat - lat0) * 60;
+    return { offTrackNm: Math.hypot(dxNm, dyNm), alongNm: 0 };
+  }
+
+  const densePts = [];
+  for (let i = 0; i < lonLatVertices.length - 1; i++) {
+    const segs = greatCircleSegments(lonLatVertices[i], lonLatVertices[i + 1], 16);
+    for (const seg of segs) {
+      for (let j = 0; j < seg.length; j++) {
+        if (densePts.length === 0 || j > 0) densePts.push(seg[j]);
+      }
+    }
+  }
+
+  let bestOffNm = Infinity;
+  let bestAlongNm = 0;
+  let cumNm = 0;
+
+  for (let i = 0; i < densePts.length - 1; i++) {
+    const [lonA, latA] = densePts[i];
+    const [lonB, latB] = densePts[i + 1];
+    // Skip antimeridian jump discontinuity if any
+    if (Math.abs(lonB - lonA) > 90) continue;
+
+    const cosLat = Math.cos((((latA + latB + ptLat) / 3) * Math.PI) / 180);
+    const bx = (lonB - lonA) * 60 * cosLat;
+    const by = (latB - latA) * 60;
+    const px = (ptLon - lonA) * 60 * cosLat;
+    const py = (ptLat - latA) * 60;
+
+    const segLenSq = bx * bx + by * by;
+    const segLen = Math.sqrt(segLenSq);
+    const t =
+      segLenSq > 1e-9
+        ? Math.max(0, Math.min(1, (px * bx + py * by) / segLenSq))
+        : 0;
+
+    const offNm = Math.hypot(px - t * bx, py - t * by);
+    if (offNm < bestOffNm) {
+      bestOffNm = offNm;
+      bestAlongNm = cumNm + t * segLen;
+    }
+    cumNm += segLen;
+  }
+
+  return { offTrackNm: bestOffNm, alongNm: bestAlongNm };
 }
 
 function findVisibleNetworks(viewExtentLonLat, maxNets = MAX_NETWORKS_PER_VIEW) {
@@ -758,9 +819,10 @@ export function createMetarMapController(
   }
 
   /**
-   * Return locally cached METAR observations along the route corridor (for offline briefing).
+   * Return locally cached METAR observations within `corridorNm` (default 45 NM)
+   * of the actual great-circle route legs, ordered from departure to destination.
    */
-  function getCachedCorridorMetars(lonLatVertices, marginDeg = 0.65) {
+  function getCachedCorridorMetars(lonLatVertices, corridorNm = 45) {
     if (!Array.isArray(lonLatVertices) || lonLatVertices.length === 0) {
       return { lastSyncAt: lastOnlineSyncAt, stations: [] };
     }
@@ -774,30 +836,41 @@ export function createMetarMapController(
       if (lon > maxLon) maxLon = lon;
       if (lat > maxLat) maxLat = lat;
     }
+    const coarseLatPad = corridorNm / 55;
+    const midLat = (minLat + maxLat) * 0.5;
+    const coarseLonPad =
+      corridorNm / Math.max(12, 55 * Math.cos((midLat * Math.PI) / 180));
 
-    const [startLon, startLat] = lonLatVertices[0];
     const matches = [];
     for (const rec of persistedRecords.values()) {
       if (
-        rec.lon >= minLon - marginDeg &&
-        rec.lon <= maxLon + marginDeg &&
-        rec.lat >= minLat - marginDeg &&
-        rec.lat <= maxLat + marginDeg
+        rec.lon < minLon - coarseLonPad ||
+        rec.lon > maxLon + coarseLonPad ||
+        rec.lat < minLat - coarseLatPad ||
+        rec.lat > maxLat + coarseLatPad
       ) {
-        const parsed = parseMetarLine(rec.raw);
-        if (parsed) {
-          const distFromDep = Math.hypot(rec.lon - startLon, rec.lat - startLat);
-          matches.push({
-            ...parsed,
-            siteName: rec.siteName || '',
-            savedAt: rec.savedAt || lastOnlineSyncAt,
-            distFromDep
-          });
-        }
+        continue;
+      }
+      const { offTrackNm, alongNm } = computeCorridorMetricsNm(
+        rec.lon,
+        rec.lat,
+        lonLatVertices
+      );
+      if (offTrackNm > corridorNm) continue;
+
+      const parsed = parseMetarLine(rec.raw);
+      if (parsed) {
+        matches.push({
+          ...parsed,
+          siteName: rec.siteName || '',
+          savedAt: rec.savedAt || lastOnlineSyncAt,
+          offTrackNm: Math.round(offTrackNm),
+          alongNm: Math.round(alongNm)
+        });
       }
     }
 
-    matches.sort((a, b) => a.distFromDep - b.distFromDep);
+    matches.sort((a, b) => a.alongNm - b.alongNm || a.offTrackNm - b.offTrackNm);
     return { lastSyncAt: lastOnlineSyncAt, stations: matches };
   }
 
